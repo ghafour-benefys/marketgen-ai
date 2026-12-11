@@ -61,10 +61,10 @@ contenus générés se retrouvent dans la **Bibliothèque**.
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compte et base créés par le service `db` |
 | `DATABASE_URL` | Connexion du backend (`postgresql+asyncpg://…`), cohérente avec les trois valeurs ci-dessus |
 | `JWT_SECRET` | Clé de signature des jetons. Générez-la : `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `LLM_PROVIDER` | `anthropic` (API Claude, par défaut) ou `fake` (réponses fixes, sans réseau ni coût) |
-| `LLM_API_KEY` | Clé d'API du fournisseur ; obligatoire avec `anthropic` |
-| `LLM_MODEL` | Modèle utilisé, `claude-opus-5-5` par défaut |
-| `LLM_EFFORT`, `LLM_TIMEOUT_SECONDS` | Facultatifs : profondeur de réflexion (`low`) et délai d'une génération (`60`) |
+| `GEMINI_API_KEY` | Clé de l'API Google Gemini, obligatoire. À créer sur [Google AI Studio](https://aistudio.google.com/apikey). Lue uniquement par le service `api` |
+| `GEMINI_MODEL` | Modèle utilisé, `gemini-4-hydrogen` par défaut (modèle généraliste recommandé par Google) |
+| `AI_DAILY_CALL_LIMIT` | Appels au modèle autorisés par utilisateur sur 24 h glissantes (`100` ; `0` = illimité) |
+| `GEMINI_THINKING_LEVEL`, `LLM_TIMEOUT_SECONDS` | Facultatifs : profondeur de réflexion (`low`) et délai d'une génération (`60`) |
 | `API_URL` | Adresse du backend vue par Streamlit (`http://api:8000` dans Docker) |
 
 Aucun secret n'est écrit dans le code ; `.env` est ignoré par Git. Après avoir modifié
@@ -76,7 +76,10 @@ Tout passe par `backend/app/ai/` :
 
 - `providers.py` — interface `LLMProvider.complete(messages, temperature, max_tokens)`
   qui renvoie `LLMResult(text, prompt_tokens, completion_tokens, model)`.
-  `AnthropicProvider` appelle l'API Claude ; `FakeProvider` renvoie des JSON fixes.
+  `GeminiProvider` appelle l'API Gemini avec le SDK officiel `google-genai` et demande
+  une sortie JSON conforme au schéma attendu. C'est le seul fournisseur de l'application.
+- `quota.py` — limite d'usage par utilisateur (`AI_DAILY_CALL_LIMIT`), calculée sur le
+  journal `llm_calls` ; au-delà, les routes IA répondent 429 avec un message clair.
 - `gateway.py` — `AIGateway.run(task, template, context, output_schema, user_id)` :
   1. rend le prompt depuis un gabarit Jinja2 ;
   2. appelle le fournisseur avec la température de la tâche (0,8 création, 0,3 analyse) ;
@@ -101,14 +104,19 @@ signalé (`warnings`) plutôt que tronqué.
 
 À savoir :
 
-- **Température.** Les modèles Claude récents (dont `claude-opus-5-5`) refusent le
-  paramètre `temperature` : `AnthropicProvider` ne le transmet donc qu'aux modèles qui
-  l'acceptent. La passerelle le fournit toujours ; il s'appliquera tel quel à un autre
-  fournisseur.
+- **Température.** Les modèles Gemini 4 ignorent le paramètre `temperature` et l'API
+  annonce qu'elle le refusera : `GeminiProvider` ne le transmet pas. La profondeur se
+  règle par `GEMINI_THINKING_LEVEL`.
+- **Erreurs.** Clé absente ou refusée (503), quota Gemini ou limite d'usage dépassés
+  (429), Gemini indisponible (503), délai dépassé (504), réponse vide ou bloquée (502) :
+  chaque cas renvoie un message en français affiché tel quel dans l'interface. Une
+  erreur réseau, un 429 ou un 5xx déclenchent un seul nouvel essai automatique.
+- **Coût.** `llm_calls.cost` est estimé avec les prix publics de l'offre payante
+  (`PRICES_PER_MTOK` dans `providers.py`) ; sur l'offre gratuite, rien n'est facturé.
 - **Délai de 60 s.** Une génération comprend un appel par plateforme, plus
   éventuellement une réparation et un raccourcissement. Avec un modèle lent ou beaucoup
   de plateformes, le délai peut être atteint (HTTP 504, rien n'est enregistré) :
-  réduisez le nombre de plateformes, choisissez un modèle plus rapide via `LLM_MODEL`,
+  réduisez le nombre de plateformes, choisissez un modèle plus rapide via `GEMINI_MODEL`,
   ou augmentez `LLM_TIMEOUT_SECONDS`.
 - **Migration 0002.** `content_versions` gagne `hook` et `extras` (objet et aperçu de
   l'e-mail, scènes TikTok), absents du schéma initial.
@@ -116,8 +124,7 @@ signalé (`warnings`) plutôt que tronqué.
 ### Évaluer la génération
 
 ```bash
-docker compose exec api python -m scripts.eval_briefs          # vrai fournisseur (facturé)
-docker compose exec api python -m scripts.eval_briefs --fake   # essai à blanc
+docker compose exec api python -m scripts.eval_briefs   # appelle Gemini (jetons consommés)
 ```
 
 Le script rejoue 20 briefs (marque de cosmétiques ; objectifs, plateformes, langues et
@@ -136,7 +143,8 @@ ruff check . && ruff format --check .   # depuis la racine (pip install ruff)
 
 Les tests s'exécutent contre PostgreSQL (types `ARRAY`, `JSONB`, `ENUM`), dans une base
 dédiée `<POSTGRES_DB>_test` créée automatiquement ; vos données ne sont pas touchées.
-**Aucun test n'appelle un vrai fournisseur** : tous utilisent `FakeProvider`.
+**Aucun test n'appelle Gemini** : ils injectent un double de test (`tests/fakes.py`),
+qui ne fait pas partie de l'application.
 
 Ils couvrent l'authentification et les marques (phase 1), puis : validation des schémas,
 réparation d'un JSON invalide (une seule tentative), respect des longueurs et
