@@ -42,6 +42,9 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       EMAIL_VERIFICATION_REQUIRED: ${EMAIL_VERIFICATION_REQUIRED:-true}
       SIGNUP_LIMIT_PER_IP: ${SIGNUP_LIMIT_PER_IP:-3}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      ENABLE_DOCS: ${ENABLE_DOCS:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -55,8 +58,10 @@ services:
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     volumes:
       - ./backend:/app
-    ports:
-      - "8000:8000"
+    # Aucun port publié : l'API n'est jointe que par le service streamlit, sur le réseau
+    # interne de Compose (http://api:8000).
+    expose:
+      - "8000"
     depends_on:
       db:
         condition: service_healthy

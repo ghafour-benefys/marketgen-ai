@@ -156,7 +156,7 @@ async def client(
 
     # Toutes les tables dépendent de `users` : un seul TRUNCATE remet la base à zéro.
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE TABLE users CASCADE"))
+        await connection.execute(text("TRUNCATE TABLE users, login_attempts CASCADE"))
 
 
 # --------------------------------------------------------------------------- #

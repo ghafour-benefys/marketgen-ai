@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +25,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.modules.auth.models import EmailCode, User
+from app.modules.auth.models import EmailCode, LoginAttempt, User
 from app.modules.auth.schemas import TokenPair, UserRegister
 
 
@@ -39,6 +39,12 @@ class InvalidCredentialsError(Exception):
 
 class SignupLimitError(Exception):
     pass
+
+
+class TooManyLoginAttemptsError(Exception):
+    def __init__(self, minutes: int) -> None:
+        super().__init__(minutes)
+        self.minutes = minutes
 
 
 class EmailCodeError(Exception):
@@ -210,12 +216,64 @@ async def verify_email(db: AsyncSession, user: User, code: str) -> User:
     return user
 
 
-async def authenticate(db: AsyncSession, email: str, password: str) -> User:
+# --------------------------------------------------------------------------- #
+# Connexion, avec limite de tentatives
+# --------------------------------------------------------------------------- #
+# Empreinte factice : un e-mail inconnu coûte le même temps de calcul qu'un mauvais mot
+# de passe, pour ne pas révéler quels comptes existent.
+_DUMMY_HASH = hash_password(secrets.token_hex(16))
+
+
+async def _failed_attempts(db: AsyncSession, since: datetime, *conditions) -> int:
+    result = await db.execute(
+        select(func.count())
+        .select_from(LoginAttempt)
+        .where(LoginAttempt.created_at >= since, *conditions)
+    )
+    return result.scalar_one()
+
+
+async def _check_login_limit(db: AsyncSession, email: str, ip: str | None) -> None:
+    settings = get_settings()
+    since = datetime.now(UTC) - timedelta(minutes=settings.login_window_minutes)
+    per_pair, per_ip = settings.login_max_attempts, settings.login_max_attempts_per_ip
+    pair = [LoginAttempt.email == email]
+    pair.append(LoginAttempt.ip == ip if ip else LoginAttempt.ip.is_(None))
+    if per_pair > 0 and await _failed_attempts(db, since, *pair) >= per_pair:
+        raise TooManyLoginAttemptsError(settings.login_window_minutes)
+    # Une même adresse e-mail attaquée depuis de nombreuses adresses IP.
+    if per_pair > 0 and await _failed_attempts(db, since, LoginAttempt.email == email) >= (
+        per_pair * 4
+    ):
+        raise TooManyLoginAttemptsError(settings.login_window_minutes)
+    if per_ip > 0 and ip and await _failed_attempts(db, since, LoginAttempt.ip == ip) >= per_ip:
+        raise TooManyLoginAttemptsError(settings.login_window_minutes)
+
+
+async def _record_failed_login(db: AsyncSession, email: str, ip: str | None) -> None:
+    db.add(LoginAttempt(email=email, ip=ip))
+    # Ménage : les échecs de plus d'un jour ne servent plus.
+    await db.execute(
+        delete(LoginAttempt).where(LoginAttempt.created_at < datetime.now(UTC) - timedelta(days=1))
+    )
+    await db.commit()
+
+
+async def authenticate(db: AsyncSession, email: str, password: str, ip: str | None = None) -> User:
+    email = _normalize_email(email)
+    await _check_login_limit(db, email, ip)
+
     user = await get_user_by_email(db, email)
-    if user is None:
+    password_hash = user.password_hash if user is not None else _DUMMY_HASH
+    valid = await run_in_threadpool(verify_password, password, password_hash)
+    if user is None or not valid:
+        await _record_failed_login(db, email, ip)
         raise InvalidCredentialsError
-    if not await run_in_threadpool(verify_password, password, user.password_hash):
-        raise InvalidCredentialsError
+
+    conditions = [LoginAttempt.email == email]
+    conditions.append(LoginAttempt.ip == ip if ip else LoginAttempt.ip.is_(None))
+    await db.execute(delete(LoginAttempt).where(*conditions))
+    await db.commit()
     return user
 
 

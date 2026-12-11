@@ -22,6 +22,17 @@ class User(Base):
     created_at: Mapped[datetime] = created_at_column()
 
 
+class LoginAttempt(Base):
+    """Échec de connexion, gardé le temps de la fenêtre de limitation."""
+
+    __tablename__ = "login_attempts"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime] = created_at_column()
+
+
 class EmailCode(Base):
     """Code à 6 chiffres envoyé par e-mail (vérification d'adresse, mot de passe oublié).
     Seule son empreinte est stockée."""

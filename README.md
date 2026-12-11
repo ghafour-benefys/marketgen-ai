@@ -48,7 +48,7 @@ docker compose exec api alembic upgrade head
 | Service | Adresse |
 | --- | --- |
 | Interface Streamlit | http://localhost:8501 |
-| API (documentation OpenAPI) | http://localhost:8000/docs |
+| API | non publiée : jointe uniquement par l'interface, sur le réseau Docker (`http://api:8000`). Documentation `/docs` fermée sauf `ENABLE_DOCS=true` |
 | PostgreSQL 16 | interne au réseau Docker (`db:5432`) |
 
 Parcours type : créer un compte, créer une marque avec l'assistant, cliquer sur

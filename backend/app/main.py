@@ -28,6 +28,10 @@ def create_app() -> FastAPI:
             "API de la plateforme MarketGen AI — socle, analyse de marque et génération de contenu."
         ),
         lifespan=lifespan,
+        # Documentation interactive et schéma OpenAPI : fermés sauf ENABLE_DOCS=true.
+        docs_url="/docs" if settings.enable_docs else None,
+        redoc_url="/redoc" if settings.enable_docs else None,
+        openapi_url="/openapi.json" if settings.enable_docs else None,
     )
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(brands_router, prefix=settings.api_prefix)

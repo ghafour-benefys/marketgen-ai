@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     email_code_max_attempts: int = 5
     email_code_resend_seconds: int = 60
     signup_limit_per_ip: int = 3
+    # Connexion : échecs tolérés sur LOGIN_WINDOW_MINUTES pour un même couple
+    # (adresse e-mail, adresse IP), puis pour une même adresse IP (0 = illimité).
+    login_max_attempts: int = 5
+    login_max_attempts_per_ip: int = 20
+    login_window_minutes: int = 15
 
     # Envoi d'e-mails (codes de vérification et de réinitialisation). Sans SMTP_HOST, le
     # message est écrit dans les logs du serveur : en développement uniquement.

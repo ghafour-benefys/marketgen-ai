@@ -76,9 +76,20 @@ async def resend_verification(user: service.CurrentUser, db: DbSession, mailer: 
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(payload: UserLogin, db: DbSession) -> AuthResponse:
+async def login(payload: UserLogin, request: Request, db: DbSession) -> AuthResponse:
     try:
-        user = await service.authenticate(db, payload.email, payload.password)
+        user = await service.authenticate(
+            db, payload.email, payload.password, ip=client_ip(request)
+        )
+    except service.TooManyLoginAttemptsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Trop de tentatives de connexion. "
+                f"Réessayez dans {exc.minutes} minutes ou réinitialisez votre mot de passe."
+            ),
+            headers={"Retry-After": str(exc.minutes * 60)},
+        ) from exc
     except service.InvalidCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
