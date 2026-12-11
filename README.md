@@ -23,8 +23,9 @@ Plateforme SaaS qui génère, analyse et optimise du contenu marketing avec l'IA
 | --- | --- | --- |
 | ![Studio en darija](docs/screenshots/studio-darija.png) | ![Étape 3 de l'assistant](docs/screenshots/assistant-ton.png) | ![Connexion sur mobile](docs/screenshots/mobile-connexion.png) |
 
-> Les captures du Studio et du Brand Brief ont été prises avec le fournisseur factice
-> (`LLM_PROVIDER=fake`) : leurs textes sont des exemples de démonstration.
+> Ces captures datent d'avant le passage à Gemini : les textes du Studio et du Brand Brief
+> y sont des exemples de démonstration, et le menu affiche encore deux entrées retirées
+> depuis. Elles restent à refaire avec de vraies réponses Gemini.
 
 ## Démarrage
 

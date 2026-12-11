@@ -5,6 +5,7 @@ le SDK officiel `google-genai` (API Interactions). La clé (GEMINI_API_KEY) et l
 modèle (GEMINI_MODEL) viennent de la configuration : rien n'est écrit en dur ici.
 """
 
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import lru_cache
@@ -19,6 +20,8 @@ from app.ai.errors import (
     LLMProviderError,
 )
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 Message = dict[str, str]  # {"role": "system" | "user" | "assistant", "content": "..."}
 
@@ -203,6 +206,14 @@ class GeminiProvider(LLMProvider):
         try:
             interaction = await self._client.aio.interactions.create(**request)
         except Exception as error:  # le SDK a plusieurs hiérarchies d'erreurs : on trie par code
+            # Trace côté serveur pour le diagnostic ; le message du SDK ne contient pas la clé.
+            logger.warning(
+                "Appel Gemini en échec (%s, modèle %s, code %s) : %s",
+                type(error).__name__,
+                self.model,
+                _status_code(error),
+                str(error)[:300],
+            )
             raise _translate(error, self.model) from error
 
         codes = {str(item.code) for item in (interaction.errors or []) if item.code}
