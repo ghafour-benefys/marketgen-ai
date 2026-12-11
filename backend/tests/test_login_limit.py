@@ -22,7 +22,9 @@ async def test_login_is_locked_after_too_many_failures(client: AsyncClient, sett
     await register(client, "alice@example.com")
 
     for _ in range(3):
-        assert (await _login(client, "alice@example.com", "mauvais-mot-de-passe")).status_code == 401
+        assert (
+            await _login(client, "alice@example.com", "mauvais-mot-de-passe")
+        ).status_code == 401
 
     # Même le bon mot de passe est refusé pendant le blocage.
     locked = await _login(client, "alice@example.com", PASSWORD)
@@ -31,12 +33,12 @@ async def test_login_is_locked_after_too_many_failures(client: AsyncClient, sett
     assert locked.headers["retry-after"] == str(15 * 60)
 
     # Le blocage vise le couple (e-mail, IP) : le vrai titulaire, ailleurs, se connecte.
-    assert (await _login(client, "alice@example.com", PASSWORD, ip="198.51.100.9")).status_code == 200
+    assert (
+        await _login(client, "alice@example.com", PASSWORD, ip="198.51.100.9")
+    ).status_code == 200
 
 
-async def test_login_lock_expires_after_the_window(
-    client: AsyncClient, settings, session_factory
-):
+async def test_login_lock_expires_after_the_window(client: AsyncClient, settings, session_factory):
     settings("login_max_attempts", 2)
     await register(client, "alice@example.com")
     for _ in range(2):
@@ -60,7 +62,9 @@ async def test_successful_login_resets_the_counter(client: AsyncClient, settings
     assert await table_rows(session_factory, "login_attempts") == []
 
     for _ in range(2):
-        assert (await _login(client, "alice@example.com", "mauvais-mot-de-passe")).status_code == 401
+        assert (
+            await _login(client, "alice@example.com", "mauvais-mot-de-passe")
+        ).status_code == 401
     assert (await _login(client, "alice@example.com", PASSWORD)).status_code == 200
 
 
@@ -79,7 +83,9 @@ async def test_one_account_attacked_from_many_ips_is_locked(client: AsyncClient,
     for index in range(8):
         response = await _login(client, "alice@example.com", "devine", ip=f"203.0.113.{index}")
         assert response.status_code == 401
-    assert (await _login(client, "alice@example.com", "devine", ip="203.0.113.99")).status_code == 429
+    assert (
+        await _login(client, "alice@example.com", "devine", ip="203.0.113.99")
+    ).status_code == 429
 
 
 async def test_unknown_email_and_wrong_password_give_the_same_answer(client: AsyncClient):
