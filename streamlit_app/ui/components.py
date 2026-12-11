@@ -266,7 +266,7 @@ def stepper(steps: Sequence[str], active: int) -> None:
 
 
 def palette_preview(colors: dict[str, str], brand_name: str = "") -> None:
-    """Aperçu d'une palette : pastilles de couleur et mini-maquette de publication."""
+    """Aperçu d'une palette : pastilles de couleur et aperçu miniature d'une publication."""
     primary, secondary, accent = (
         escape(colors.get(name, "#CBD5E1")) for name in ("primary", "secondary", "accent")
     )
@@ -285,13 +285,13 @@ def palette_preview(colors: dict[str, str], brand_name: str = "") -> None:
         f"""
         <div class="mg-palette">
             <div class="mg-swatches">{swatches}</div>
-            <div class="mg-mock">
-                <div class="mg-mock-banner"
+            <div class="mg-preview">
+                <div class="mg-preview-banner"
                      style="background:linear-gradient(135deg,{primary},{secondary})">{name}</div>
-                <div class="mg-mock-body">
-                    <div class="mg-mock-line" style="width:82%"></div>
-                    <div class="mg-mock-line" style="width:58%"></div>
-                    <span class="mg-mock-cta" style="background:{accent}">Découvrir</span>
+                <div class="mg-preview-body">
+                    <div class="mg-preview-line" style="width:82%"></div>
+                    <div class="mg-preview-line" style="width:58%"></div>
+                    <span class="mg-preview-cta" style="background:{accent}">Découvrir</span>
                 </div>
             </div>
         </div>
