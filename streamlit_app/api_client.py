@@ -13,8 +13,9 @@ import streamlit as st
 
 API_URL = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
-# Les appels qui sollicitent le modèle sont bornés à 60 s côté API : on attend un peu plus.
-AI_TIMEOUT = httpx.Timeout(75.0, connect=5.0)
+# Les appels qui sollicitent le modèle sont bornés à 120 s côté API (chaîne de secours
+# comprise) : on attend un peu plus.
+AI_TIMEOUT = httpx.Timeout(135.0, connect=5.0)
 
 SESSION_KEYS = ("access_token", "refresh_token", "user")
 

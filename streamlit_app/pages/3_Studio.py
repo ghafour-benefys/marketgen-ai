@@ -103,7 +103,7 @@ with results_column:
         api.show_error("Sélectionnez au moins une plateforme.")
     elif submitted:
         count = len(platforms) * 3
-        with st.spinner(f"Rédaction de {count} variantes en cours… (jusqu'à une minute)"):
+        with st.spinner(f"Rédaction de {count} variantes en cours… (jusqu'à deux minutes)"):
             brief = shell.call(
                 api.create_brief,
                 brand["id"],

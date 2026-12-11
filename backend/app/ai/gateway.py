@@ -219,6 +219,7 @@ class AIGateway:
         call = LlmCall(
             user_id=user_id,
             task=task,
+            provider=result.provider or self.provider.name,
             model=result.model,
             prompt_tokens=result.prompt_tokens,
             completion_tokens=result.completion_tokens,
@@ -236,7 +237,7 @@ class AIGateway:
 
 
 async def run_with_timeout(operation: Awaitable[T]) -> T:
-    """Borne une opération IA (un ou plusieurs appels) au délai configuré, 60 s par défaut."""
+    """Borne une opération IA (un ou plusieurs appels) au délai total configuré."""
     timeout = get_settings().llm_timeout_seconds
     try:
         return await asyncio.wait_for(operation, timeout=timeout)

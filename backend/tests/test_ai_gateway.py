@@ -231,6 +231,7 @@ async def test_every_call_is_recorded_in_llm_calls(client: AsyncClient, session_
     for row in rows:
         assert str(row["user_id"]) == user["id"]
         assert row["model"] == "fake-model"
+        assert row["provider"] == "fake"
         assert row["prompt_tokens"] > 0 and row["completion_tokens"] > 0
         assert row["latency_ms"] >= 0
         assert row["cost"] == 0  # modèle factice : prix inconnu

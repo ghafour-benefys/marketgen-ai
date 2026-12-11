@@ -179,4 +179,5 @@ class FakeProvider(LLMProvider):
             prompt_tokens=max(1, prompt_chars // 4),
             completion_tokens=max(1, len(text) // 4),
             model=self.model,
+            provider=self.name,
         )

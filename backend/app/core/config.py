@@ -23,8 +23,15 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     # Modèle généraliste recommandé par Google (https://aistudio.google.com/docs/latest-model).
     gemini_model: str = "gemini-4-hydrogen"
+    # Modèle Gemini de repli quand le principal est saturé, hors quota ou trop lent.
+    gemini_fallback_model: str | None = "gemini-3.8-flash"
     gemini_thinking_level: str = "low"  # low | medium | high | xhigh
-    llm_timeout_seconds: float = 60.0
+    # Délai d'une tentative sur un fournisseur, puis délai total d'une opération IA
+    # (plusieurs tentatives possibles le long de la chaîne de secours).
+    llm_attempt_timeout_seconds: float = 40.0
+    llm_timeout_seconds: float = 120.0
+    # Durée pendant laquelle un fournisseur qui vient d'échouer est mis de côté.
+    llm_provider_cooldown_seconds: float = 120.0
     # Limite d'usage : appels au modèle par utilisateur sur 24 heures glissantes (0 = illimité).
     ai_daily_call_limit: int = 100
 

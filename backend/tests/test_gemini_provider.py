@@ -3,6 +3,7 @@
 Le client du SDK est remplacé par un double local : aucun appel réseau.
 """
 
+import asyncio
 from types import SimpleNamespace
 
 import httpx
@@ -16,7 +17,7 @@ from app.ai.errors import (
     AIQuotaError,
     LLMProviderError,
 )
-from app.ai.providers import GeminiProvider
+from app.ai.providers import GeminiProvider, LLMResult, ProviderChain, get_llm_provider
 from app.core.config import get_settings
 from tests.conftest import API, create_brand, register
 
@@ -140,6 +141,94 @@ async def test_blocked_generation_is_reported():
         await _provider(blocked).complete(MESSAGES, 0.3, 1000)
 
     assert "bloqué" in raised.value.message
+
+
+# --------------------------------------------------------------------------- #
+# Chaîne de secours
+# --------------------------------------------------------------------------- #
+class _Scripted:
+    """Fournisseur minimal : lève l'erreur donnée, ou répond."""
+
+    def __init__(self, name: str, model: str, error: Exception | None = None, delay: float = 0):
+        self.name, self.model, self.error, self.delay, self.calls = name, model, error, delay, 0
+
+    async def complete(self, messages, temperature, max_tokens, json_schema=None):
+        self.calls += 1
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error:
+            raise self.error
+        return LLMResult(text="{}", prompt_tokens=1, completion_tokens=1, model=self.model,
+                         provider=self.name)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        LLMProviderError("saturé", status_code=503),
+        AIQuotaError("quota"),
+        LLMProviderError("trop lent", status_code=504),
+    ],
+)
+async def test_chain_falls_back_on_overload_quota_and_timeout(error):
+    primary = _Scripted("gemini", "gemini-4-hydrogen", error)
+    backup = _Scripted("gemini", "gemini-3.8-flash")
+    chain = ProviderChain([primary, backup])
+
+    result = await chain.complete(MESSAGES, 0.3, 1000)
+
+    assert (result.provider, result.model) == ("gemini", "gemini-3.8-flash")
+    assert (primary.calls, backup.calls) == (1, 1)
+    # Le fournisseur en panne est mis de côté : l'appel suivant ne l'attend pas.
+    await chain.complete(MESSAGES, 0.3, 1000)
+    assert (primary.calls, backup.calls) == (1, 2)
+
+
+async def test_chain_falls_back_when_a_provider_hangs():
+    slow = _Scripted("gemini", "gemini-4-hydrogen", delay=5)
+    backup = _Scripted("gemini", "gemini-3.8-flash")
+    chain = ProviderChain([slow, backup], attempt_timeout=0.05, grace=0)
+
+    result = await chain.complete(MESSAGES, 0.3, 1000)
+
+    assert result.model == "gemini-3.8-flash"
+
+
+async def test_chain_does_not_hide_a_refused_key():
+    primary = _Scripted("gemini", "gemini-4-hydrogen", AIConfigurationError("clé refusée"))
+    backup = _Scripted("gemini", "gemini-3.8-flash")
+
+    with pytest.raises(AIConfigurationError):
+        await ProviderChain([primary, backup]).complete(MESSAGES, 0.3, 1000)
+    assert backup.calls == 0
+
+
+async def test_chain_reports_the_last_error_when_everything_is_down():
+    providers = [
+        _Scripted("gemini", "a", LLMProviderError("saturé", status_code=503)),
+        _Scripted("gemini", "b", AIQuotaError("quota dépassé")),
+    ]
+    chain = ProviderChain(providers)
+
+    with pytest.raises(AIQuotaError):
+        await chain.complete(MESSAGES, 0.3, 1000)
+    # Tous de côté : ils sont quand même réessayés à la demande suivante.
+    with pytest.raises(AIQuotaError):
+        await chain.complete(MESSAGES, 0.3, 1000)
+    assert [p.calls for p in providers] == [2, 2]
+
+
+def test_configuration_builds_the_gemini_chain(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gemini_api_key", "cle-de-test")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-4-hydrogen")
+    monkeypatch.setattr(settings, "gemini_fallback_model", "gemini-3.8-flash")
+    get_llm_provider.cache_clear()
+    try:
+        chain = get_llm_provider()
+        assert chain.describe()[:2] == ["gemini:gemini-4-hydrogen", "gemini:gemini-3.8-flash"]
+    finally:
+        get_llm_provider.cache_clear()
 
 
 # --------------------------------------------------------------------------- #

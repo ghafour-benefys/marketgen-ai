@@ -1,11 +1,14 @@
-"""Fournisseur LLM : Google Gemini, seul modèle de langage de la plateforme.
+"""Fournisseurs LLM et chaîne de secours.
 
-`LLMProvider` est l'interface commune ; `GeminiProvider` appelle l'API Gemini avec
-le SDK officiel `google-genai` (API Interactions). La clé (GEMINI_API_KEY) et le
-modèle (GEMINI_MODEL) viennent de la configuration : rien n'est écrit en dur ici.
+`LLMProvider` est l'interface commune. `GeminiProvider` appelle l'API Gemini avec le
+SDK officiel `google-genai` (API Interactions). `ProviderChain` essaie les fournisseurs
+dans l'ordre et passe au suivant quand l'un est saturé (503), hors quota (429) ou trop
+lent (délai dépassé). Clés et noms de modèles viennent de la configuration (.env).
 """
 
+import asyncio
 import logging
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import lru_cache
@@ -32,6 +35,7 @@ class LLMResult:
     prompt_tokens: int
     completion_tokens: int
     model: str
+    provider: str = ""  # fournisseur qui a réellement répondu (journal llm_calls)
 
 
 class LLMProvider(ABC):
@@ -154,7 +158,7 @@ class GeminiProvider(LLMProvider):
     name = "gemini"
 
     def __init__(
-        self, api_key: str, model: str, thinking_level: str = "low", timeout: float = 60.0
+        self, api_key: str, model: str, thinking_level: str = "low", timeout: float = 40.0
     ) -> None:
         from google import genai
         from google.genai import types
@@ -163,8 +167,9 @@ class GeminiProvider(LLMProvider):
             api_key=api_key,
             http_options=types.HttpOptions(
                 timeout=int(timeout * 1000),  # millisecondes
-                # 2 tentatives = 1 nouvel essai automatique (erreur réseau, 429, 5xx).
-                retry_options=types.HttpRetryOptions(attempts=2),
+                # Une seule tentative par modèle : le nouvel essai se fait sur le
+                # fournisseur suivant de la chaîne, sans attendre le même modèle saturé.
+                retry_options=types.HttpRetryOptions(attempts=1),
             ),
         )
         self.model = model
@@ -245,23 +250,129 @@ class GeminiProvider(LLMProvider):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             model=str(interaction.model or self.model),
+            provider=self.name,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Chaîne de secours
+# --------------------------------------------------------------------------- #
+def _should_fail_over(error: Exception) -> bool:
+    """Saturation (503), quota (429) ou délai dépassé (504) : le fournisseur suivant peut
+    répondre. Une clé refusée ou une demande bloquée ne se rattrapent pas ainsi."""
+    return isinstance(error, LLMProviderError) and error.status_code in (429, 503, 504)
+
+
+class ProviderChain(LLMProvider):
+    """Essaie les fournisseurs dans l'ordre ; le premier qui répond gagne.
+
+    Un fournisseur qui vient d'échouer est mis de côté pendant `cooldown` secondes, pour
+    ne pas faire attendre chaque demande sur un service en panne. S'ils sont tous de
+    côté, ils sont tous réessayés."""
+
+    name = "chain"
+
+    def __init__(
+        self,
+        providers: list[LLMProvider],
+        attempt_timeout: float = 40.0,
+        cooldown: float = 120.0,
+        grace: float = 5.0,
+    ) -> None:
+        if not providers:
+            raise ValueError("ProviderChain exige au moins un fournisseur")
+        self.providers = providers
+        self.attempt_timeout = attempt_timeout
+        self.cooldown = cooldown
+        # Marge laissée au fournisseur pour signaler lui-même son délai dépassé.
+        self.grace = grace
+        self._resting_until: dict[int, float] = {}
+
+    @property
+    def model(self) -> str:
+        return getattr(self.providers[0], "model", "?")
+
+    def describe(self) -> list[str]:
+        return [f"{p.name}:{getattr(p, 'model', '?')}" for p in self.providers]
+
+    def _candidates(self) -> list[tuple[int, LLMProvider]]:
+        now = time.monotonic()
+        indexed = list(enumerate(self.providers))
+        available = [(i, p) for i, p in indexed if self._resting_until.get(i, 0.0) <= now]
+        return available or indexed
+
+    async def complete(
+        self,
+        messages: list[Message],
+        temperature: float,
+        max_tokens: int,
+        json_schema: dict[str, Any] | None = None,
+    ) -> LLMResult:
+        last_error: Exception | None = None
+        for index, provider in self._candidates():
+            try:
+                result = await asyncio.wait_for(
+                    provider.complete(messages, temperature, max_tokens, json_schema),
+                    timeout=self.attempt_timeout + self.grace,
+                )
+            except TimeoutError:
+                last_error = LLMProviderError(
+                    "L'IA n'a pas répondu à temps. Réessayez.", status_code=504
+                )
+            except Exception as error:
+                if not _should_fail_over(error):
+                    raise
+                last_error = error
+            else:
+                self._resting_until.pop(index, None)
+                return result
+            self._resting_until[index] = time.monotonic() + self.cooldown
+            logger.warning(
+                "Fournisseur %s (%s) indisponible : passage au suivant",
+                provider.name,
+                getattr(provider, "model", "?"),
+            )
+        assert last_error is not None
+        raise last_error
 
 
 # --------------------------------------------------------------------------- #
 # Sélection par la configuration
 # --------------------------------------------------------------------------- #
+def _gemini_providers(settings) -> list[LLMProvider]:
+    if not settings.gemini_api_key:
+        return []
+    models = [settings.gemini_model]
+    fallback = (settings.gemini_fallback_model or "").strip()
+    if fallback and fallback != settings.gemini_model:
+        models.append(fallback)
+    return [
+        GeminiProvider(
+            api_key=settings.gemini_api_key,
+            model=model,
+            thinking_level=settings.gemini_thinking_level,
+            timeout=settings.llm_attempt_timeout_seconds,
+        )
+        for model in models
+    ]
+
+
+def build_providers(settings) -> list[LLMProvider]:
+    """Fournisseurs configurés, dans l'ordre de la chaîne de secours."""
+    return _gemini_providers(settings)
+
+
 @lru_cache
 def get_llm_provider() -> LLMProvider:
     settings = get_settings()
-    if not settings.gemini_api_key:
+    providers = build_providers(settings)
+    if not providers:
         raise AIConfigurationError(
             "L'IA n'est pas configurée : ajoutez votre clé dans GEMINI_API_KEY (fichier .env), "
             "puis redémarrez le service api."
         )
-    return GeminiProvider(
-        api_key=settings.gemini_api_key,
-        model=settings.gemini_model,
-        thinking_level=settings.gemini_thinking_level,
-        timeout=settings.llm_timeout_seconds,
+    return ProviderChain(
+        providers,
+        attempt_timeout=settings.llm_attempt_timeout_seconds,
+        cooldown=settings.llm_provider_cooldown_seconds,
     )

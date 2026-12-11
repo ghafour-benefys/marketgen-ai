@@ -111,6 +111,8 @@ class LlmCall(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True)
     task: Mapped[str] = mapped_column(String(50))
+    # Fournisseur et modèle qui ont réellement répondu (après un éventuel repli).
+    provider: Mapped[str | None] = mapped_column(String(30), nullable=True)
     model: Mapped[str] = mapped_column(String(100))
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
