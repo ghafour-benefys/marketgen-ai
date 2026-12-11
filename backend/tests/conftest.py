@@ -13,6 +13,8 @@ from collections.abc import AsyncIterator
 os.environ.setdefault("JWT_SECRET", secrets.token_hex(32))
 # Aucun test n'appelle Gemini : la clé est vidée et le fournisseur est remplacé.
 os.environ["GEMINI_API_KEY"] = ""
+os.environ["GROQ_API_KEY"] = ""
+os.environ["OPENROUTER_API_KEY"] = ""
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/marketgen"
 )

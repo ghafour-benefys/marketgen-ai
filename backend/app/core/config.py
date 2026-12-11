@@ -26,6 +26,19 @@ class Settings(BaseSettings):
     # Modèle Gemini de repli quand le principal est saturé, hors quota ou trop lent.
     gemini_fallback_model: str | None = "gemini-3.8-flash"
     gemini_thinking_level: str = "low"  # low | medium | high | xhigh
+    # Fournisseurs de secours compatibles OpenAI, essayés après Gemini. Sans clé ou sans
+    # modèle, le fournisseur est simplement ignoré.
+    groq_api_key: str | None = None
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_max_output_tokens: int = 4000  # l'offre gratuite limite à 8 000 jetons par minute
+    groq_json_mode: str = "json_object"
+    groq_reasoning_effort: str | None = "low"
+    openrouter_api_key: str | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = ""  # identifiant d'un modèle « :free », à choisir sur openrouter.ai
+    openrouter_max_output_tokens: int = 4000
+    openrouter_json_mode: str = "json_schema"
     # Délai d'une tentative sur un fournisseur, puis délai total d'une opération IA
     # (plusieurs tentatives possibles le long de la chaîne de secours).
     llm_attempt_timeout_seconds: float = 40.0

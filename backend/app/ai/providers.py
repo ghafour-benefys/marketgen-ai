@@ -67,6 +67,9 @@ PRICES_PER_MTOK: dict[str, tuple[float, float]] = {
     "gemini-4-hydrogen": (1.50, 7.50),
     "gemini-3.8-flash": (0.75, 3.75),
     "gemini-3.5-flash-lite": (0.30, 2.50),
+    # Groq, tarif payant (https://console.groq.com/docs/models) ; nul sur l'offre gratuite.
+    "openai/gpt-oss-120b": (0.33, 0.71),
+    "openai/gpt-oss-20b": (0.17, 0.36),
 }
 
 
@@ -114,44 +117,50 @@ def _status_code(error: Exception) -> int | None:
     return None
 
 
-def _translate(error: Exception, model: str) -> Exception:
+def _translate(
+    error: Exception,
+    model: str,
+    label: str = "Gemini",
+    key_var: str = "GEMINI_API_KEY",
+    model_var: str = "GEMINI_MODEL",
+) -> Exception:
     """Erreur du SDK ou du réseau -> erreur de la couche IA, avec un message affichable."""
     status = _status_code(error)
     if status in (401, 403):
         return AIConfigurationError(
-            "La clé d'API Gemini est refusée (invalide, expirée ou bloquée). "
-            "Vérifiez GEMINI_API_KEY."
+            f"La clé d'API {label} est refusée (invalide, expirée ou bloquée). Vérifiez {key_var}."
         )
     if status == 402:
         return AIConfigurationError(
-            "Le compte Google associé à la clé Gemini exige un moyen de paiement actif."
+            f"Le compte associé à la clé {label} exige un moyen de paiement ou des crédits."
         )
     if status == 404:
         return AIConfigurationError(
-            f"Le modèle « {model} » est introuvable. Vérifiez GEMINI_MODEL."
+            f"Le modèle « {model} » est introuvable chez {label}. Vérifiez {model_var}."
         )
-    if status == 429:
+    if status in (413, 429):  # 413 : demande plus grosse que le quota de jetons par minute
         return AIQuotaError(
-            "Le quota Gemini est dépassé (limite par minute ou quota du jour). "
-            "Patientez un instant, ou vérifiez le quota de votre clé dans Google AI Studio."
+            f"Le quota {label} est dépassé (limite par minute ou quota du jour). "
+            "Patientez un instant avant de réessayer."
         )
-    if status == 504 or isinstance(error, httpx.TimeoutException | TimeoutError):
-        return LLMProviderError("Gemini n'a pas répondu à temps. Réessayez.", status_code=504)
+    if status in (408, 504) or isinstance(error, httpx.TimeoutException | TimeoutError):
+        return LLMProviderError(f"{label} n'a pas répondu à temps. Réessayez.", status_code=504)
     if status is not None and status >= 500:
         return LLMProviderError(
-            "Gemini est momentanément indisponible. Réessayez dans un instant.", status_code=503
-        )
-    if status is not None:
-        return LLMProviderError(f"Gemini a refusé la demande (erreur {status}).")
-    name = type(error).__name__
-    if "Timeout" in name:
-        return LLMProviderError("Gemini n'a pas répondu à temps. Réessayez.", status_code=504)
-    if isinstance(error, httpx.TransportError) or "Connection" in name:
-        return LLMProviderError(
-            "Impossible de joindre Gemini. Vérifiez la connexion réseau du serveur.",
+            f"{label} est momentanément indisponible. Réessayez dans un instant.",
             status_code=503,
         )
-    return LLMProviderError("L'appel à Gemini a échoué de façon inattendue.")
+    if status is not None:
+        return LLMProviderError(f"{label} a refusé la demande (erreur {status}).")
+    name = type(error).__name__
+    if "Timeout" in name:
+        return LLMProviderError(f"{label} n'a pas répondu à temps. Réessayez.", status_code=504)
+    if isinstance(error, httpx.TransportError) or "Connection" in name:
+        return LLMProviderError(
+            f"Impossible de joindre {label}. Vérifiez la connexion réseau du serveur.",
+            status_code=503,
+        )
+    return LLMProviderError(f"L'appel à {label} a échoué de façon inattendue.")
 
 
 class GeminiProvider(LLMProvider):
@@ -250,6 +259,113 @@ class GeminiProvider(LLMProvider):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             model=str(interaction.model or self.model),
+            provider=self.name,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Fournisseurs compatibles OpenAI (Groq, OpenRouter…)
+# --------------------------------------------------------------------------- #
+class _HTTPStatusError(Exception):
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(f"HTTP {status_code} : {detail}")
+        self.status_code = status_code
+
+
+class GenericOpenAIProvider(LLMProvider):
+    """Toute API « chat completions » compatible OpenAI : adresse, clé et modèle
+    viennent de la configuration. Sert aux fournisseurs gratuits de secours."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        label: str,
+        base_url: str,
+        api_key: str,
+        model: str,
+        key_var: str,
+        model_var: str,
+        timeout: float = 40.0,
+        max_output_tokens: int = 4000,
+        json_mode: str = "json_object",  # json_object | json_schema | none
+        reasoning_effort: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.name = name
+        self.label = label
+        self.model = model
+        self.key_var = key_var
+        self.model_var = model_var
+        self.max_output_tokens = max_output_tokens
+        self.json_mode = json_mode
+        self.reasoning_effort = reasoning_effort
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=httpx.Timeout(timeout, connect=10.0),
+            transport=transport,
+        )
+
+    def _request(
+        self,
+        messages: list[Message],
+        temperature: float,
+        max_tokens: int,
+        json_schema: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        request: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            # Les offres gratuites comptent la sortie demandée dans le quota par minute.
+            "max_tokens": min(max_tokens, self.max_output_tokens),
+        }
+        if self.reasoning_effort:
+            request["reasoning_effort"] = self.reasoning_effort
+        if json_schema is not None and self.json_mode == "json_schema":
+            request["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "reponse", "schema": json_schema},
+            }
+        elif json_schema is not None and self.json_mode == "json_object":
+            request["response_format"] = {"type": "json_object"}
+        return request
+
+    async def complete(
+        self,
+        messages: list[Message],
+        temperature: float,
+        max_tokens: int,
+        json_schema: dict[str, Any] | None = None,
+    ) -> LLMResult:
+        request = self._request(messages, temperature, max_tokens, json_schema)
+        try:
+            response = await self._client.post("/chat/completions", json=request)
+            if response.status_code >= 400:
+                raise _HTTPStatusError(response.status_code, response.text[:300])
+            data = response.json()
+        except Exception as error:
+            logger.warning(
+                "Appel %s en échec (%s, modèle %s, code %s) : %s",
+                self.label,
+                type(error).__name__,
+                self.model,
+                _status_code(error),
+                str(error)[:300],
+            )
+            raise _translate(error, self.model, self.label, self.key_var, self.model_var) from error
+
+        choices = data.get("choices") or [{}]
+        text = ((choices[0].get("message") or {}).get("content") or "").strip()
+        if not text:
+            raise AIEmptyResponseError(f"{self.label} a renvoyé une réponse vide. Réessayez.")
+        usage = data.get("usage") or {}
+        return LLMResult(
+            text=text,
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+            model=str(data.get("model") or self.model),
             provider=self.name,
         )
 
@@ -357,9 +473,41 @@ def _gemini_providers(settings) -> list[LLMProvider]:
     ]
 
 
+def _openai_compatible_providers(settings) -> list[LLMProvider]:
+    """Groq puis OpenRouter. Un fournisseur sans clé ou sans modèle est ignoré."""
+    candidates = [
+        ("groq", "Groq", settings.groq_api_key, settings.groq_base_url, settings.groq_model,
+         settings.groq_max_output_tokens, settings.groq_json_mode, settings.groq_reasoning_effort),
+        ("openrouter", "OpenRouter", settings.openrouter_api_key, settings.openrouter_base_url,
+         settings.openrouter_model, settings.openrouter_max_output_tokens,
+         settings.openrouter_json_mode, None),
+    ]  # fmt: skip
+    providers: list[LLMProvider] = []
+    for name, label, api_key, base_url, model, max_tokens, json_mode, effort in candidates:
+        if not (api_key or "").strip() or not (model or "").strip():
+            continue
+        providers.append(
+            GenericOpenAIProvider(
+                name=name,
+                label=label,
+                base_url=base_url,
+                api_key=api_key.strip(),
+                model=model.strip(),
+                key_var=f"{name.upper()}_API_KEY",
+                model_var=f"{name.upper()}_MODEL",
+                timeout=settings.llm_attempt_timeout_seconds,
+                max_output_tokens=max_tokens,
+                json_mode=json_mode,
+                reasoning_effort=(effort or "").strip() or None,
+            )
+        )
+    return providers
+
+
 def build_providers(settings) -> list[LLMProvider]:
-    """Fournisseurs configurés, dans l'ordre de la chaîne de secours."""
-    return _gemini_providers(settings)
+    """Fournisseurs configurés, dans l'ordre de la chaîne de secours :
+    Gemini principal -> Gemini de repli -> Groq -> OpenRouter."""
+    return [*_gemini_providers(settings), *_openai_compatible_providers(settings)]
 
 
 @lru_cache
