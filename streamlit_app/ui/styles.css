@@ -840,6 +840,7 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
 }
 .mg-auth-feature-title { font-family: var(--mg-font-title); font-weight: 700; font-size: 16px; }
 .mg-auth-feature-text { font-size: 14.5px; line-height: 1.5; color: rgba(255, 255, 255, .85); }
+.st-key-mg_session_sync { display: none; }
 .st-key-legal_page { max-width: 860px; margin: 0 auto; padding: 8px 8px 48px; }
 .st-key-legal_page table { font-size: 14px; }
 .mg-auth-foot { font-size: 13px; color: rgba(255, 255, 255, .75); }

@@ -12,7 +12,7 @@ apply_theme("Informations légales", sidebar=False)
 with st.container(key="legal_page"):
     back_page, back_label = (
         ("Home.py", "Retour à l'application")
-        if api.is_authenticated() and api.is_verified()
+        if api.restore_session() and api.is_verified()
         else ("pages/1_Connexion.py", "Retour à la connexion")
     )
     st.page_link(back_page, label=back_label, icon=":material/arrow_back:")

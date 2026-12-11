@@ -11,8 +11,9 @@ from ui.theme import apply_theme
 
 apply_theme("Connexion", sidebar=False)
 
-if api.is_authenticated() and api.is_verified():
+if api.restore_session() and api.is_verified():
     st.switch_page("Home.py")
+api.sync_session_cookie()  # efface le cookie après une déconnexion
 
 LEGAL_PAGE = "pages/5_Informations_legales.py"
 

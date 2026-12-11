@@ -214,8 +214,9 @@ def _sidebar(current: str, user: dict[str, Any], brands: list[dict[str, Any]]):
 def setup_page(current: str, title: str | None = None) -> PageContext:
     """À appeler en tête de chaque page connectée."""
     apply_theme(title or current)
-    if not api.is_authenticated():
+    if not api.restore_session():  # session en mémoire, sinon cookie (après un F5)
         st.switch_page(LOGIN_PAGE)
+    api.sync_session_cookie()
 
     user = st.session_state.get("user") or call(api.me)
     if not user:

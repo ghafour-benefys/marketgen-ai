@@ -5,6 +5,7 @@ le renouvelle quand il a expiré, et traduit toute erreur en `ApiError` portant
 un message en français prêt à être affiché.
 """
 
+import json
 import os
 from typing import Any
 
@@ -18,6 +19,10 @@ TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 AI_TIMEOUT = httpx.Timeout(135.0, connect=5.0)
 
 SESSION_KEYS = ("access_token", "refresh_token", "user")
+# Cookie qui garde la session ouverte après un rechargement de la page. Il contient le
+# jeton de rafraîchissement ; sa durée ne dépasse pas celle du jeton (7 jours par défaut).
+SESSION_COOKIE = "mg_session"
+SESSION_COOKIE_DAYS = int(os.getenv("SESSION_COOKIE_DAYS", "7"))
 
 MSG_SESSION_EXPIRED = "Votre session a expiré. Veuillez vous reconnecter."
 MSG_UNREACHABLE = (
@@ -150,11 +155,68 @@ def _store_session(payload: dict[str, Any]) -> None:
     st.session_state["access_token"] = payload["access_token"]
     st.session_state["refresh_token"] = payload["refresh_token"]
     st.session_state["user"] = payload["user"]
+    st.session_state.pop("_signed_out", None)
 
 
 def logout() -> None:
     for key in SESSION_KEYS:
         st.session_state.pop(key, None)
+    # Le cookie lu à l'ouverture de la page reste visible jusqu'au prochain rechargement :
+    # ce drapeau empêche de rouvrir la session avec, et demande son effacement.
+    st.session_state["_signed_out"] = True
+
+
+def restore_session() -> bool:
+    """Rouvre la session à partir du cookie après un rechargement de la page (F5).
+
+    Renvoie True si l'utilisateur est connecté à la sortie.
+    """
+    if is_authenticated():
+        return True
+    if st.session_state.get("_signed_out"):
+        return False
+    try:
+        token = st.context.cookies.get(SESSION_COOKIE)
+    except Exception:  # hors session navigateur
+        token = None
+    if not token:
+        return False
+    st.session_state["refresh_token"] = token
+    try:
+        restored = _refresh_session()
+    except ApiError:
+        # Serveur injoignable : on garde le cookie, la session rouvrira au prochain essai.
+        st.session_state.pop("refresh_token", None)
+        return False
+    if not restored:
+        logout()  # jeton expiré ou révoqué : le cookie sera effacé
+    return restored
+
+
+def sync_session_cookie() -> None:
+    """Écrit (ou efface) le cookie de session dans le navigateur quand l'état a changé.
+
+    À appeler à chaque affichage de page. Le cookie est limité à ce site (SameSite=Strict)
+    et marqué Secure en HTTPS.
+    """
+    if is_authenticated():
+        desired = st.session_state.get("refresh_token", "")
+    elif st.session_state.get("_signed_out"):
+        desired = ""
+    else:
+        return
+    if st.session_state.get("_cookie_value") == desired:
+        return
+    st.session_state["_cookie_value"] = desired
+    max_age = SESSION_COOKIE_DAYS * 86400 if desired else 0
+    script = (
+        "<script>document.cookie = "
+        f"{json.dumps(SESSION_COOKIE)} + '=' + {json.dumps(desired)} + "
+        f"'; Path=/; Max-Age={max_age}; SameSite=Strict' + "
+        "(window.location.protocol === 'https:' ? '; Secure' : '');</script>"
+    )
+    with st.container(key="mg_session_sync"):
+        st.html(script, unsafe_allow_javascript=True)
 
 
 # --------------------------------------------------------------------------- #
