@@ -14,8 +14,12 @@ if api.is_authenticated():
 
 HIGHLIGHTS = [
     ("magic", "Générez", "Des contenus fidèles à votre marque, pour chaque réseau social."),
-    ("bar-chart", "Analysez", "Un score de qualité et des recommandations concrètes."),
-    ("calendar3", "Planifiez", "Un calendrier éditorial clair, de l'idée à la publication."),
+    ("building", "Cadrez", "Un profil de marque analysé par l'IA : ton, vocabulaire, stratégies."),
+    (
+        "collection",
+        "Retrouvez",
+        "Une bibliothèque de vos contenus, avec l'historique des versions.",
+    ),
 ]
 
 

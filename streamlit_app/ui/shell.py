@@ -15,14 +15,12 @@ from ui.theme import apply_theme
 
 LOGIN_PAGE = "pages/1_Connexion.py"
 
-# libellé -> (icône Bootstrap, page). Page None : écran prévu dans une phase ultérieure.
-NAV: dict[str, tuple[str, str | None]] = {
+# libellé -> (icône Bootstrap, page).
+NAV: dict[str, tuple[str, str]] = {
     "Accueil": ("house", "Home.py"),
     "Marques": ("building", "pages/2_Marques.py"),
     "Studio": ("magic", "pages/3_Studio.py"),
     "Bibliothèque": ("collection", "pages/4_Bibliotheque.py"),
-    "Calendrier": ("calendar3", None),
-    "Performances": ("bar-chart", None),
 }
 
 _NAV_FONT = "Inter, 'Segoe UI', system-ui, -apple-system, sans-serif"
@@ -204,10 +202,6 @@ def _sidebar(current: str, user: dict[str, Any], brands: list[dict[str, Any]]):
         _user_card(user)
 
     if selected and selected != current:
-        if NAV[selected][1] is None:
-            flash(f"« {selected} » arrivera dans une prochaine phase.", "info")
-            st.session_state["_nav_seq"] = st.session_state.get("_nav_seq", 0) + 1
-            st.rerun()
         go(selected)
     return active
 
