@@ -1,0 +1,118 @@
+# Production. Démarrage :
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+#
+# Différences avec docker-compose.yml (développement) :
+#   - le code est dans les images : aucun dossier du projet n'est monté, pas de --reload ;
+#   - ENVIRONMENT=production : l'envoi d'e-mails exige SMTP_HOST, JWT_SECRET doit être fort ;
+#   - seule l'interface est publiée, sur 127.0.0.1 par défaut : le HTTPS est assuré par le
+#     proxy de l'hébergeur (ou Caddy / nginx sur le serveur), qui relaie vers ce port ;
+#   - le service `backup` sauvegarde PostgreSQL chaque jour et vérifie que la sauvegarde
+#     se restaure.
+name: marketgen-ai-prod
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Définissez POSTGRES_USER dans .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définissez POSTGRES_PASSWORD dans .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Définissez POSTGRES_DB dans .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+      args:
+        INSTALL_DEV: "false"
+    restart: always
+    environment:
+      ENVIRONMENT: production
+      ENABLE_DOCS: "false"
+      DATABASE_URL: ${DATABASE_URL:?Définissez DATABASE_URL dans .env}
+      JWT_SECRET: ${JWT_SECRET:?Définissez JWT_SECRET dans .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-3.8-flash}
+      GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-low}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      LLM_ATTEMPT_TIMEOUT_SECONDS: ${LLM_ATTEMPT_TIMEOUT_SECONDS:-40}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-120}
+      AI_DAILY_CALL_LIMIT: ${AI_DAILY_CALL_LIMIT:-100}
+      AI_DAILY_BUDGET_USD: ${AI_DAILY_BUDGET_USD:-2}
+      EMAIL_VERIFICATION_REQUIRED: ${EMAIL_VERIFICATION_REQUIRED:-true}
+      SIGNUP_LIMIT_PER_IP: ${SIGNUP_LIMIT_PER_IP:-3}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    # Migrations puis serveur, sans rechargement automatique.
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${API_WORKERS:-2}"
+    expose:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  streamlit:
+    build: ./streamlit_app
+    restart: always
+    environment:
+      API_URL: http://api:8000
+      STREAMLIT_SERVER_HEADLESS: "true"
+      STREAMLIT_SERVER_FILE_WATCHER_TYPE: none
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+    # Le proxy HTTPS de l'hébergeur relaie vers ce port. Pour le publier directement
+    # (déconseillé sans HTTPS) : STREAMLIT_BIND=0.0.0.0.
+    ports:
+      - "${STREAMLIT_BIND:-127.0.0.1}:${STREAMLIT_PORT:-8501}:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  backup:
+    build: ./ops/backup
+    restart: always
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      BACKUP_TIME: ${BACKUP_TIME:-03:00}  # heure UTC de la sauvegarde quotidienne
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      # Dossier du serveur où sont écrites les sauvegardes (à recopier hors du serveur).
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      # Après l'API : les migrations sont appliquées avant la première sauvegarde.
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:

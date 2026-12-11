@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +41,16 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str | None = None
     smtp_starttls: bool = True
+
+    @model_validator(mode="after")
+    def _production_needs_a_strong_secret(self) -> "Settings":
+        if self.environment.strip().lower() == "production" and (
+            len(self.jwt_secret) < 32 or "change-me" in self.jwt_secret
+        ):
+            raise ValueError(
+                "JWT_SECRET doit être une valeur aléatoire d'au moins 32 caractères en production."
+            )
+        return self
 
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
