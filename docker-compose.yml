@@ -1,0 +1,70 @@
+name: marketgen-ai
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Définissez POSTGRES_USER dans .env (voir .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définissez POSTGRES_PASSWORD dans .env (voir .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:?Définissez POSTGRES_DB dans .env (voir .env.example)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Définissez DATABASE_URL dans .env (voir .env.example)}
+      JWT_SECRET: ${JWT_SECRET:?Définissez JWT_SECRET dans .env (voir .env.example)}
+      # Couche IA : anthropic (réel, clé requise) ou fake (réponses fixes, sans réseau).
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
+      LLM_EFFORT: ${LLM_EFFORT:-low}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+      WATCHFILES_FORCE_POLLING: "true"
+    # Les migrations sont appliquées au démarrage ; `alembic upgrade head` reste
+    # utilisable à la main (voir README).
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  streamlit:
+    build: ./streamlit_app
+    restart: unless-stopped
+    environment:
+      API_URL: ${API_URL:-http://api:8000}
+      STREAMLIT_SERVER_FILE_WATCHER_TYPE: poll
+    volumes:
+      - ./streamlit_app:/app
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:

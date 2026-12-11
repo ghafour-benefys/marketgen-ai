@@ -1,0 +1,70 @@
+"""Hachage des mots de passe (argon2) et jetons JWT."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from jose import ExpiredSignatureError, JWTError, jwt
+from passlib.context import CryptContext
+
+from app.core.config import get_settings
+
+TokenType = Literal["access", "refresh"]
+
+_pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
+
+
+class TokenError(Exception):
+    """Jeton absent, mal formé, du mauvais type ou expiré."""
+
+    def __init__(self, message: str, *, expired: bool = False) -> None:
+        super().__init__(message)
+        self.message = message
+        self.expired = expired
+
+
+def hash_password(password: str) -> str:
+    return _pwd_context.hash(password)
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    return _pwd_context.verify(password, password_hash)
+
+
+def create_token(subject: str, token_type: TokenType, expires_delta: timedelta) -> str:
+    settings = get_settings()
+    now = datetime.now(UTC)
+    claims = {
+        "sub": subject,
+        "type": token_type,
+        "iat": int(now.timestamp()),
+        "exp": int((now + expires_delta).timestamp()),
+        "jti": uuid.uuid4().hex,
+    }
+    return jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def create_access_token(subject: str) -> str:
+    minutes = get_settings().access_token_expire_minutes
+    return create_token(subject, "access", timedelta(minutes=minutes))
+
+
+def create_refresh_token(subject: str) -> str:
+    days = get_settings().refresh_token_expire_days
+    return create_token(subject, "refresh", timedelta(days=days))
+
+
+def decode_token(token: str, expected_type: TokenType) -> str:
+    """Valide le jeton et renvoie son sujet (identifiant de l'utilisateur)."""
+    settings = get_settings()
+    try:
+        claims = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    except ExpiredSignatureError as exc:
+        raise TokenError("Jeton expiré.", expired=True) from exc
+    except JWTError as exc:
+        raise TokenError("Jeton invalide.") from exc
+
+    subject = claims.get("sub")
+    if claims.get("type") != expected_type or not subject:
+        raise TokenError("Jeton invalide.")
+    return subject

@@ -1,0 +1,234 @@
+"""Affichage d'un contenu généré : carte d'une variante, avec ses actions
+(copier, régénérer, modifier, historique). Partagé par le Studio et la Bibliothèque."""
+
+from datetime import datetime
+from html import escape
+from typing import Any
+
+import streamlit as st
+
+import api_client as api
+from ui import components as ui
+from ui import shell
+from ui.constants import PLATFORMS, RTL_LANGUAGES, SOURCES, VARIANTS, platform_label, split_words
+
+
+def _multiline(text: str) -> str:
+    return escape(text).replace("\n", "<br>")
+
+
+def _date(value: str) -> str:
+    try:
+        return datetime.fromisoformat(value).strftime("%d/%m/%Y à %H:%M")
+    except ValueError:
+        return ""
+
+
+def _direction(language: str) -> str:
+    """Attributs HTML du bloc de texte : droite à gauche pour l'arabe et la darija."""
+    return (
+        'dir="rtl" class="mg-variant-text mg-rtl-text"'
+        if language in RTL_LANGUAGES
+        else ('class="mg-variant-text"')
+    )
+
+
+def text_html(version: dict[str, Any], language: str) -> str:
+    """Accroche en gras, corps, CTA, hashtags ; objet et aperçu (e-mail) ; scènes (TikTok)."""
+    parts = []
+    if version.get("email_subject"):
+        parts.append(
+            '<div class="mg-variant-field"><span>Objet</span>'
+            f"{escape(version['email_subject'])}</div>"
+        )
+    if version.get("email_preview"):
+        parts.append(
+            '<div class="mg-variant-field"><span>Aperçu</span>'
+            f"{escape(version['email_preview'])}</div>"
+        )
+    parts.append(f'<div class="mg-variant-hook">{escape(version["hook"])}</div>')
+    if version.get("video_script"):
+        scenes = "".join(f"<li>{escape(scene)}</li>" for scene in version["video_script"])
+        parts.append(f'<ol class="mg-scenes">{scenes}</ol>')
+    parts.append(f'<div class="mg-variant-body">{_multiline(version["body"])}</div>')
+    if version.get("cta"):
+        parts.append(
+            f'<div class="mg-variant-cta">{ui.icon("cursor")} {escape(version["cta"])}</div>'
+        )
+    if version.get("hashtags"):
+        parts.append(ui.badges([f"#{tag}" for tag in version["hashtags"]], "gris"))
+    return f"<div {_direction(language)}>{''.join(parts)}</div>"
+
+
+def plain_text(content: dict[str, Any]) -> str:
+    """Texte prêt à coller dans la plateforme."""
+    version = content["version"]
+    lines: list[str] = []
+    if version.get("email_subject"):
+        lines.append(f"Objet : {version['email_subject']}")
+    if version.get("email_preview"):
+        lines.append(f"Aperçu : {version['email_preview']}")
+    if lines:
+        lines.append("")
+    lines += [version["hook"], ""]
+    if version.get("video_script"):
+        lines += [*version["video_script"], ""]
+    lines.append(version["body"])
+    if version.get("cta"):
+        lines += ["", version["cta"]]
+    if version.get("hashtags"):
+        lines += ["", " ".join(f"#{tag}" for tag in version["hashtags"])]
+    return "\n".join(lines)
+
+
+def _toggle(panel: str, content_id: str) -> None:
+    """Ouvre un panneau de la carte (copie, édition, historique) ou le referme."""
+    key = f"panel_{content_id}"
+    st.session_state[key] = None if st.session_state.get(key) == panel else panel
+
+
+def _edit_form(content: dict[str, Any]) -> dict[str, Any] | None:
+    version, content_id = content["version"], content["id"]
+    with st.form(f"edit_form_{content_id}", border=False):
+        payload: dict[str, Any] = {}
+        if content["platform"] == "email":
+            payload["email_subject"] = st.text_input(
+                "Objet", value=version.get("email_subject") or "", max_chars=120
+            )
+            payload["email_preview"] = st.text_input(
+                "Texte d'aperçu", value=version.get("email_preview") or ""
+            )
+        payload["hook"] = st.text_input("Accroche", value=version["hook"])
+        if content["platform"] == "tiktok":
+            scenes = st.text_area(
+                "Scènes",
+                value="\n".join(version.get("video_script") or []),
+                height=140,
+                help="Une scène par ligne.",
+            )
+            payload["video_script"] = [line.strip() for line in scenes.splitlines() if line.strip()]
+        payload["body"] = st.text_area("Corps", value=version["body"], height=200)
+        payload["cta"] = st.text_input("Appel à l'action", value=version.get("cta") or "")
+        if content["platform"] != "email":
+            hashtags = st.text_input(
+                "Hashtags",
+                value=", ".join(version.get("hashtags") or []),
+                help="Séparés par des virgules, sans le #.",
+            )
+            payload["hashtags"] = split_words(hashtags)
+        saved = st.form_submit_button("Enregistrer", type="primary", icon=":material/save:")
+    if not saved:
+        return None
+    if not payload["hook"].strip() or not payload["body"].strip() or not payload["cta"].strip():
+        api.show_error("L'accroche, le corps et l'appel à l'action sont obligatoires.")
+        return None
+    return shell.call(api.update_content, content_id, payload)
+
+
+def _history(content: dict[str, Any]) -> None:
+    versions = shell.call(api.list_versions, content["id"], default=[])
+    current_id = content["version"]["id"]
+    blocks = []
+    for version in versions:
+        is_current = version["id"] == current_id
+        source_color = "violet" if version["source"] == "generated" else "orange"
+        blocks.append(
+            f"""
+            <div class="mg-version{" current" if is_current else ""}">
+                <div class="mg-version-head">
+                    {ui.badge(f"Version {version['version_no']}", "indigo")}
+                    {ui.badge(SOURCES.get(version["source"], version["source"]), source_color)}
+                    {ui.badge("Version courante", "vert") if is_current else ""}
+                    <span class="mg-variant-date">{_date(version["created_at"])}</span>
+                </div>
+                <div {_direction(content["language"])}>
+                    <div class="mg-version-hook">{escape(version["hook"])}</div>
+                    <div class="mg-version-body">{_multiline(version["body"])}</div>
+                </div>
+            </div>
+            """
+        )
+    ui.render(f'<div class="mg-versions">{"".join(blocks)}</div>')
+
+
+def variant_card(
+    content: dict[str, Any], *, scope: str, show_platform: bool = False
+) -> dict[str, Any] | None:
+    """Carte d'une variante. Renvoie le contenu mis à jour après une régénération ou une
+    édition, sinon None. `scope` distingue les pages (clés de widgets uniques)."""
+    version, content_id = content["version"], content["id"]
+    label, color = VARIANTS.get(content["variant_type"], (content["variant_type"], "gris"))
+    panel = st.session_state.get(f"panel_{content_id}")
+    updated: dict[str, Any] | None = None
+
+    platform_badge = ""
+    if show_platform:
+        icon_name = PLATFORMS.get(content["platform"], ("", "globe"))[1]
+        platform_badge = (
+            f'<span class="mg-badge mg-badge-gris">{ui.icon(icon_name)}&nbsp;'
+            f"{escape(platform_label(content['platform']))}</span>"
+        )
+    source_color = "violet" if version["source"] == "generated" else "orange"
+    warnings = "".join(
+        f'<div class="mg-variant-warning">{ui.icon("exclamation-triangle")}'
+        f"<span>Trop long : {escape(warning)}.</span></div>"
+        for warning in version.get("warnings", [])
+    )
+
+    with st.container(key=f"variant_{scope}_{content_id}"):
+        ui.render(
+            f"""
+            <div class="mg-variant">
+                <div class="mg-variant-meta">
+                    {platform_badge}
+                    {ui.badge(label, color)}
+                    {ui.badge(f"Version {version['version_no']}", "gris")}
+                    {ui.badge(SOURCES.get(version["source"], version["source"]), source_color)}
+                    <span class="mg-variant-date">{_date(version["created_at"])}</span>
+                </div>
+                {text_html(version, content["language"])}
+                {warnings}
+            </div>
+            """
+        )
+        with st.container(key=f"variantactions_{scope}_{content_id}", horizontal=True):
+            if st.button(
+                "Copier", key=f"copy_{scope}_{content_id}", type="tertiary",
+                icon=":material/content_copy:",
+            ):  # fmt: skip
+                _toggle("copy", content_id)
+                st.rerun()
+            regenerate = st.button(
+                "Régénérer", key=f"regen_{scope}_{content_id}", type="tertiary",
+                icon=":material/autorenew:",
+            )  # fmt: skip
+            if st.button(
+                "Modifier", key=f"editbtn_{scope}_{content_id}", type="tertiary",
+                icon=":material/edit:",
+            ):  # fmt: skip
+                _toggle("edit", content_id)
+                st.rerun()
+            if st.button(
+                f"Historique ({content['version_count']})", key=f"hist_{scope}_{content_id}",
+                type="tertiary", icon=":material/history:",
+            ):  # fmt: skip
+                _toggle("history", content_id)
+                st.rerun()
+
+        if regenerate:
+            with st.spinner("Rédaction d'une nouvelle version…"):
+                updated = shell.call(api.regenerate_content, content_id)
+            if updated:
+                st.session_state[f"panel_{content_id}"] = None
+                shell.flash("Nouvelle version générée.")
+        elif panel == "copy":
+            ui.muted("Utilisez le bouton de copie en haut à droite du bloc.")
+            st.code(plain_text(content), language=None, wrap_lines=True)
+        elif panel == "edit":
+            updated = _edit_form(content)
+            if updated:
+                st.session_state[f"panel_{content_id}"] = None
+                shell.flash("Vos modifications sont enregistrées dans une nouvelle version.")
+        elif panel == "history":
+            _history(content)
+    return updated

@@ -1,0 +1,45 @@
+{# Bloc commun aux gabarits de génération et de raccourcissement :
+   règles de la plateforme, langue et format de sortie. #}
+Plateforme : {{ rules.label }} (<plateforme>{{ platform }}</plateforme>)
+- Structure : {{ rules.structure }}
+- Ton attendu : {{ rules.tone }}
+- Accroche (hook) : {{ rules.hook_max_chars }} caractères maximum.
+- Corps (body) : viser environ {{ rules.body_target_chars }} caractères, ne jamais dépasser {{ rules.body_max_chars }}.
+- Emojis : entre {{ rules.emojis.min }} et {{ rules.emojis.max }} dans l'ensemble du texte.
+{% if rules.hashtags.max > 0 %}
+- Hashtags : entre {{ rules.hashtags.min }} et {{ rules.hashtags.max }}, dans le champ « hashtags » (sans le #), pas dans le corps.
+{% else %}
+- Hashtags : aucun (liste vide).
+{% endif %}
+{% if rules.email_subject_max_chars %}
+- Objet (email_subject) : {{ rules.email_subject_max_chars }} caractères maximum. Texte d'aperçu (email_preview) : {{ rules.email_preview_max_chars }} caractères maximum.
+{% endif %}
+{% if rules.script_scenes %}
+- Script (video_script) : {{ rules.script_scenes.min }} à {{ rules.script_scenes.max }} scènes, une entrée par scène.
+{% endif %}
+- Appel à l'action (cta) : court, à l'impératif, dans son propre champ.
+
+Langue de rédaction : {{ language_instruction }} (<langue>{{ language }}</langue>). Tous les
+champs de texte sont rédigés dans cette langue ; seules les clés JSON et les valeurs
+de « platform » et « variant_type » restent telles quelles.
+
+Format de sortie : réponds uniquement par un objet JSON, sans texte autour ni balises
+de code. Variantes attendues, dans cet ordre : <variantes>{{ variant_types | join(",") }}</variantes>.
+{
+  "variants": [
+    {
+      "platform": "{{ platform }}",
+      "variant_type": "{{ variant_types[0] }}",
+      "hook": "accroche",
+      "body": "corps du texte",
+      "cta": "appel à l'action",
+      "hashtags": ["motcle", "..."],
+      "email_subject": {{ '"objet du message"' if platform == "email" else "null" }},
+      "email_preview": {{ '"texte en aperçu"' if platform == "email" else "null" }},
+      "video_script": {{ '["scène 1", "scène 2", "..."]' if platform == "tiktok" else "null" }}
+    }{{ "," if variant_types | length > 1 else "" }}
+{% if variant_types | length > 1 %}
+    ... une entrée par variante demandée
+{% endif %}
+  ]
+}

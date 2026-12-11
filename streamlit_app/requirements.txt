@@ -1,0 +1,5 @@
+# La feuille de style cible le DOM de cette série de Streamlit : après une montée
+# de version, vérifiez visuellement les pages (voir README, « Design »).
+streamlit==1.67.*
+streamlit-option-menu==0.4.0
+httpx>=0.27

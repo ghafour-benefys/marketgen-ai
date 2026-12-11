@@ -1,0 +1,304 @@
+"""Client HTTP du backend MarketGen AI.
+
+Seul point de contact entre l'interface et l'API : il ajoute le jeton d'accès,
+le renouvelle quand il a expiré, et traduit toute erreur en `ApiError` portant
+un message en français prêt à être affiché.
+"""
+
+import os
+from typing import Any
+
+import httpx
+import streamlit as st
+
+API_URL = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+# Les appels qui sollicitent le modèle sont bornés à 60 s côté API : on attend un peu plus.
+AI_TIMEOUT = httpx.Timeout(75.0, connect=5.0)
+
+SESSION_KEYS = ("access_token", "refresh_token", "user")
+
+MSG_SESSION_EXPIRED = "Votre session a expiré. Veuillez vous reconnecter."
+MSG_UNREACHABLE = (
+    "Impossible de joindre le serveur MarketGen AI. Vérifiez qu'il est démarré, puis réessayez."
+)
+MSG_TIMEOUT = "Le serveur met trop de temps à répondre. Réessayez dans un instant."
+
+STATUS_MESSAGES = {
+    400: "La demande est invalide.",
+    401: MSG_SESSION_EXPIRED,
+    403: "Vous n'avez pas les droits nécessaires pour cette action.",
+    404: "L'élément demandé est introuvable.",
+    409: "Cet élément existe déjà.",
+    422: "Certaines informations saisies ne sont pas valides.",
+    429: "Trop de demandes. Patientez un instant avant de réessayer.",
+}
+MSG_SERVER_ERROR = "Le serveur a rencontré une erreur. Réessayez dans un instant."
+
+FIELD_LABELS = {
+    "email": "L'adresse e-mail",
+    "password": "Le mot de passe",
+    "full_name": "Le nom complet",
+    "name": "Le nom",
+    "sector": "Le secteur",
+    "description": "La description",
+    "tone": "Le ton",
+    "languages": "Les langues",
+    "objectives": "Les objectifs",
+    "label": "Le nom de l'audience",
+    "age_min": "L'âge minimum",
+    "age_max": "L'âge maximum",
+    "price": "Le prix",
+    "benefits": "Les bénéfices",
+}
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+    @property
+    def session_expired(self) -> bool:
+        return self.status_code == 401
+
+
+def show_error(error: "ApiError | str") -> None:
+    """Affiche une erreur avec le style d'alerte de l'application."""
+    message = error.message if isinstance(error, ApiError) else error
+    st.error(message, icon=":material/error:")
+
+
+# --------------------------------------------------------------------------- #
+# Traduction des erreurs
+# --------------------------------------------------------------------------- #
+def _validation_message(error: dict[str, Any]) -> str:
+    location = [part for part in error.get("loc", []) if part != "body"]
+    field = next((part for part in reversed(location) if isinstance(part, str)), "")
+    subject = FIELD_LABELS.get(field, f"Le champ « {field} »" if field else "La saisie")
+    plural = subject.startswith("Les ")
+    kind = error.get("type", "")
+    context = error.get("ctx") or {}
+
+    if kind == "missing":
+        return f"{subject} {'sont' if plural else 'est'} obligatoire{'s' if plural else ''}."
+    if kind == "string_too_short" and context.get("min_length") == 1:
+        return f"{subject} est obligatoire."
+    if kind == "string_too_short":
+        return f"{subject} doit contenir au moins {context.get('min_length')} caractères."
+    if kind == "string_too_long":
+        return f"{subject} ne doit pas dépasser {context.get('max_length')} caractères."
+    if kind == "too_short":
+        return f"{subject} : sélectionnez au moins {context.get('min_length')} élément."
+    if kind in {"greater_than_equal", "greater_than"}:
+        return f"{subject} doit être supérieur ou égal à {context.get('ge', context.get('gt'))}."
+    if kind in {"less_than_equal", "less_than"}:
+        return f"{subject} doit être inférieur ou égal à {context.get('le', context.get('lt'))}."
+    if not field:
+        # Erreur de cohérence levée par le backend : son message est déjà en français.
+        return str(error.get("msg", "")).removeprefix("Value error, ") or STATUS_MESSAGES[422]
+    return f"{subject} ne sont pas valides." if plural else f"{subject} n'est pas valide."
+
+
+def _error_message(response: httpx.Response) -> str:
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+
+    if isinstance(detail, list) and detail:
+        messages = dict.fromkeys(_validation_message(item) for item in detail)
+        return " ".join(messages)
+    if isinstance(detail, str) and detail and response.status_code != 500:
+        return detail  # le backend répond déjà en français (y compris 502/503/504 de l'IA)
+    if response.status_code >= 500:
+        return MSG_SERVER_ERROR
+    return STATUS_MESSAGES.get(response.status_code, "Une erreur inattendue est survenue.")
+
+
+# --------------------------------------------------------------------------- #
+# Session
+# --------------------------------------------------------------------------- #
+def is_authenticated() -> bool:
+    return bool(st.session_state.get("access_token"))
+
+
+def _store_session(payload: dict[str, Any]) -> None:
+    st.session_state["access_token"] = payload["access_token"]
+    st.session_state["refresh_token"] = payload["refresh_token"]
+    st.session_state["user"] = payload["user"]
+
+
+def logout() -> None:
+    for key in SESSION_KEYS:
+        st.session_state.pop(key, None)
+
+
+# --------------------------------------------------------------------------- #
+# Transport
+# --------------------------------------------------------------------------- #
+@st.cache_resource
+def _http() -> httpx.Client:
+    return httpx.Client(base_url=f"{API_URL}/api/v1", timeout=TIMEOUT)
+
+
+def _send(method: str, path: str, **kwargs: Any) -> httpx.Response:
+    try:
+        return _http().request(method, path, **kwargs)
+    except httpx.TimeoutException as exc:
+        raise ApiError(MSG_TIMEOUT) from exc
+    except httpx.HTTPError as exc:
+        raise ApiError(MSG_UNREACHABLE) from exc
+
+
+def _refresh_session() -> bool:
+    """Échange le jeton de rafraîchissement contre une nouvelle paire de jetons."""
+    refresh_token = st.session_state.get("refresh_token")
+    if not refresh_token:
+        return False
+    response = _send("POST", "/auth/refresh", json={"refresh_token": refresh_token})
+    if not response.is_success:
+        return False
+    _store_session(response.json())
+    return True
+
+
+def _request(
+    method: str,
+    path: str,
+    *,
+    json: Any = None,
+    params: dict[str, Any] | None = None,
+    auth: bool = True,
+    timeout: httpx.Timeout = TIMEOUT,
+) -> Any:
+    def send() -> httpx.Response:
+        headers = {}
+        if auth:
+            headers["Authorization"] = f"Bearer {st.session_state.get('access_token', '')}"
+        return _send(method, path, json=json, params=params, headers=headers, timeout=timeout)
+
+    if auth and not is_authenticated():
+        raise ApiError(MSG_SESSION_EXPIRED, 401)
+
+    response = send()
+    if response.status_code == 401 and auth:
+        # Jeton d'accès expiré : on le renouvelle une fois, puis on rejoue la requête.
+        if _refresh_session():
+            response = send()
+        if response.status_code == 401:
+            logout()
+            raise ApiError(MSG_SESSION_EXPIRED, 401)
+
+    if response.is_success:
+        return None if response.status_code == 204 else response.json()
+    raise ApiError(_error_message(response), response.status_code)
+
+
+# --------------------------------------------------------------------------- #
+# Authentification
+# --------------------------------------------------------------------------- #
+def register(email: str, password: str, full_name: str) -> dict[str, Any]:
+    payload = _request(
+        "POST",
+        "/auth/register",
+        json={"email": email, "password": password, "full_name": full_name},
+        auth=False,
+    )
+    _store_session(payload)
+    return payload["user"]
+
+
+def login(email: str, password: str) -> dict[str, Any]:
+    payload = _request(
+        "POST", "/auth/login", json={"email": email, "password": password}, auth=False
+    )
+    _store_session(payload)
+    return payload["user"]
+
+
+def me() -> dict[str, Any]:
+    user = _request("GET", "/auth/me")
+    st.session_state["user"] = user
+    return user
+
+
+# --------------------------------------------------------------------------- #
+# Marques
+# --------------------------------------------------------------------------- #
+def list_brands() -> list[dict[str, Any]]:
+    return _request("GET", "/brands")
+
+
+def brand_stats() -> dict[str, int]:
+    return _request("GET", "/brands/stats")
+
+
+def create_brand(data: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", "/brands", json=data)
+
+
+def update_brand(brand_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    return _request("PATCH", f"/brands/{brand_id}", json=data)
+
+
+def delete_brand(brand_id: str) -> None:
+    _request("DELETE", f"/brands/{brand_id}")
+
+
+# --------------------------------------------------------------------------- #
+# Audiences et produits (kind = "audiences" ou "products")
+# --------------------------------------------------------------------------- #
+def list_items(brand_id: str, kind: str) -> list[dict[str, Any]]:
+    return _request("GET", f"/brands/{brand_id}/{kind}")
+
+
+def create_item(brand_id: str, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", f"/brands/{brand_id}/{kind}", json=data)
+
+
+def update_item(brand_id: str, kind: str, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    return _request("PATCH", f"/brands/{brand_id}/{kind}/{item_id}", json=data)
+
+
+def delete_item(brand_id: str, kind: str, item_id: str) -> None:
+    _request("DELETE", f"/brands/{brand_id}/{kind}/{item_id}")
+
+
+# --------------------------------------------------------------------------- #
+# IA : analyse du profil, briefs, génération, bibliothèque
+# --------------------------------------------------------------------------- #
+def analyze_brand(brand_id: str) -> dict[str, Any]:
+    return _request("POST", f"/brands/{brand_id}/analyze", timeout=AI_TIMEOUT)
+
+
+def create_brief(brand_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", f"/brands/{brand_id}/briefs", json=data)
+
+
+def generate_brief(brief_id: str) -> list[dict[str, Any]]:
+    return _request("POST", f"/briefs/{brief_id}/generate", timeout=AI_TIMEOUT)
+
+
+def list_contents(
+    brand_id: str, platform: str | None = None, query: str | None = None
+) -> list[dict[str, Any]]:
+    params = {"platform": platform, "q": (query or "").strip() or None}
+    return _request(
+        "GET",
+        f"/brands/{brand_id}/contents",
+        params={key: value for key, value in params.items() if value},
+    )
+
+
+def list_versions(content_id: str) -> list[dict[str, Any]]:
+    return _request("GET", f"/contents/{content_id}/versions")
+
+
+def regenerate_content(content_id: str) -> dict[str, Any]:
+    return _request("POST", f"/contents/{content_id}/regenerate", timeout=AI_TIMEOUT)
+
+
+def update_content(content_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    return _request("PATCH", f"/contents/{content_id}", json=data)

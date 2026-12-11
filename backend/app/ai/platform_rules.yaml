@@ -1,0 +1,80 @@
+# Règles éditoriales par plateforme.
+# Elles sont injectées dans le prompt de génération, puis servent à contrôler les
+# longueurs après coup (app/ai/rules.py). Les longueurs sont en caractères.
+#
+#   hook_max_chars            accroche
+#   body_target_chars         longueur visée pour le corps
+#   body_max_chars            longueur à ne pas dépasser (sinon : une demande de raccourcissement)
+#   emojis / hashtags         fourchette attendue (min, max)
+
+instagram:
+  label: Instagram
+  hook_max_chars: 125
+  body_target_chars: 600
+  body_max_chars: 2200
+  emojis: { min: 2, max: 6 }
+  hashtags: { min: 8, max: 15 }
+  cta_required: true
+  structure: >-
+    Légende dont l'accroche tient dans les 125 premiers caractères (seule partie visible
+    avant « … plus »), puis 2 à 4 courts paragraphes aérés, et un appel à l'action en fin de
+    légende.
+  tone: Chaleureux, visuel et direct ; on s'adresse à une personne, pas à une audience.
+
+facebook:
+  label: Facebook
+  hook_max_chars: 120
+  body_target_chars: 400
+  body_max_chars: 1500
+  emojis: { min: 0, max: 3 }
+  hashtags: { min: 1, max: 3 }
+  cta_required: true
+  structure: >-
+    Texte engageant ou promotionnel : une accroche, 1 à 3 paragraphes, puis une question
+    ou un appel à l'action qui invite à commenter, cliquer ou partager.
+  tone: Conversationnel et accessible, proche d'un message à une communauté.
+
+linkedin:
+  label: LinkedIn
+  hook_max_chars: 140
+  body_target_chars: 1000
+  body_max_chars: 3000
+  emojis: { min: 0, max: 2 }
+  hashtags: { min: 3, max: 5 }
+  cta_required: true
+  structure: >-
+    Une première ligne qui donne envie de lire la suite, puis des paragraphes courts de
+    1 à 2 phrases séparés par une ligne vide, un enseignement concret, et une ouverture
+    (question ou invitation) en conclusion.
+  tone: Professionnel, crédible et factuel ; pas de superlatifs gratuits.
+
+tiktok:
+  label: TikTok
+  hook_max_chars: 90
+  body_target_chars: 150
+  body_max_chars: 2200
+  emojis: { min: 1, max: 4 }
+  hashtags: { min: 3, max: 6 }
+  cta_required: true
+  script_scenes: { min: 3, max: 6 }
+  structure: >-
+    Une accroche dite ou affichée dans les 3 premières secondes (hook), un script découpé
+    en scènes (video_script : une entrée par scène, avec ce qu'on voit et ce qu'on dit),
+    et une légende courte (body) pour accompagner la vidéo.
+  tone: Spontané, rythmé, à la première personne ; langage parlé.
+
+email:
+  label: E-mail
+  hook_max_chars: 120
+  body_target_chars: 900
+  body_max_chars: 2500
+  emojis: { min: 0, max: 2 }
+  hashtags: { min: 0, max: 0 }
+  cta_required: true
+  email_subject_max_chars: 60
+  email_preview_max_chars: 100
+  structure: >-
+    Un objet (email_subject, 60 caractères maximum), un texte d'aperçu (email_preview) qui
+    complète l'objet sans le répéter, une phrase d'ouverture (hook), le corps du message
+    (body) en paragraphes courts, et un appel à l'action unique (cta). Aucun hashtag.
+  tone: Personnel et utile, comme un message écrit à une seule personne.

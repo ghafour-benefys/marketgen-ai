@@ -1,0 +1,172 @@
+"""Fixtures de test.
+
+Les tests s'exécutent contre une vraie base PostgreSQL (types ARRAY / JSONB / ENUM),
+dans une base dédiée `<nom>_test` créée automatiquement à côté de celle de
+DATABASE_URL. Définissez TEST_DATABASE_URL pour en imposer une autre.
+"""
+
+import os
+import secrets
+from collections.abc import AsyncIterator
+
+# Doit précéder tout import de `app` : la configuration lit l'environnement.
+os.environ.setdefault("JWT_SECRET", secrets.token_hex(32))
+# Aucun test n'appelle un vrai fournisseur IA.
+os.environ["LLM_PROVIDER"] = "fake"
+os.environ["LLM_API_KEY"] = ""
+os.environ.setdefault(
+    "DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/marketgen"
+)
+
+import asyncpg  # noqa: E402
+import pytest  # noqa: E402
+import pytest_asyncio  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.engine import URL, make_url  # noqa: E402
+from sqlalchemy.ext.asyncio import (  # noqa: E402
+    AsyncEngine,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool  # noqa: E402
+
+import app.core.planned_models  # noqa: E402, F401
+import app.modules.content.models  # noqa: E402, F401
+from app.ai.providers import FakeProvider, get_llm_provider  # noqa: E402
+from app.core.config import get_settings  # noqa: E402
+from app.core.database import Base, get_db, get_session_factory  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+def _test_database_url() -> URL:
+    explicit = os.getenv("TEST_DATABASE_URL")
+    if explicit:
+        return make_url(explicit)
+    url = make_url(get_settings().database_url)
+    return url.set(database=f"{url.database}_test")
+
+
+async def _ensure_database(url: URL) -> None:
+    connection = await asyncpg.connect(
+        host=url.host,
+        port=url.port or 5432,
+        user=url.username,
+        password=url.password,
+        database="postgres",
+    )
+    try:
+        exists = await connection.fetchval(
+            "SELECT 1 FROM pg_database WHERE datname = $1", url.database
+        )
+        if not exists:
+            await connection.execute(f'CREATE DATABASE "{url.database}"')
+    finally:
+        await connection.close()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def engine() -> AsyncIterator[AsyncEngine]:
+    url = _test_database_url()
+    await _ensure_database(url)
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        await connection.execute(text("DROP SCHEMA public CASCADE"))
+        await connection.execute(text("CREATE SCHEMA public"))
+        await connection.run_sync(Base.metadata.create_all)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+def fake_llm() -> FakeProvider:
+    """Fournisseur factice de l'API testée : scriptable (`queue`) et inspectable (`calls`)."""
+    return FakeProvider()
+
+
+@pytest_asyncio.fixture
+async def session_factory(engine: AsyncEngine) -> async_sessionmaker:
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest_asyncio.fixture
+async def client(
+    engine: AsyncEngine, session_factory: async_sessionmaker, fake_llm: FakeProvider
+) -> AsyncIterator[AsyncClient]:
+    async def override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
+    app.dependency_overrides[get_llm_provider] = lambda: fake_llm
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as http_client:
+        yield http_client
+    app.dependency_overrides.clear()
+
+    # Toutes les tables dépendent de `users` : un seul TRUNCATE remet la base à zéro.
+    async with engine.begin() as connection:
+        await connection.execute(text("TRUNCATE TABLE users CASCADE"))
+
+
+# --------------------------------------------------------------------------- #
+# Aides
+# --------------------------------------------------------------------------- #
+API = "/api/v1"
+PASSWORD = "MotDePasse!123"
+
+
+async def register(client: AsyncClient, email: str, full_name: str = "Alice Martin") -> dict:
+    response = await client.post(
+        f"{API}/auth/register",
+        json={"email": email, "password": PASSWORD, "full_name": full_name},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def brand_payload() -> dict:
+    return {
+        "name": "Atlas Café",
+        "sector": "Alimentation & Restauration",
+        "description": "Torréfacteur artisanal à Casablanca.",
+        "tone": "emotionnel",
+        "languages": ["fr", "darija"],
+        "objectives": ["notoriete", "engagement"],
+        "brand_guidelines": {
+            "colors": {"primary": "#6366F1", "secondary": "#8B5CF6", "accent": "#EC4899"},
+            "words_to_use": ["artisanal", "local"],
+            "words_to_avoid": ["industriel"],
+        },
+    }
+
+
+@pytest_asyncio.fixture
+async def alice(client: AsyncClient) -> dict[str, str]:
+    data = await register(client, "alice@example.com", "Alice Martin")
+    return auth_headers(data["access_token"])
+
+
+@pytest_asyncio.fixture
+async def bob(client: AsyncClient) -> dict[str, str]:
+    data = await register(client, "bob@example.com", "Bob Durand")
+    return auth_headers(data["access_token"])
+
+
+async def create_brand(client: AsyncClient, headers: dict, payload: dict) -> dict:
+    response = await client.post(f"{API}/brands", json=payload, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def table_rows(session_factory: async_sessionmaker, table: str) -> list[dict]:
+    """Lignes d'une table, pour vérifier ce qui a réellement été écrit en base."""
+    async with session_factory() as session:
+        result = await session.execute(text(f"SELECT * FROM {table} ORDER BY created_at"))
+        return [dict(row) for row in result.mappings()]
