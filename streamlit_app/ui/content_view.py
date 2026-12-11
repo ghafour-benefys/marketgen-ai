@@ -211,7 +211,7 @@ def variant_card(
     source_color = "violet" if version["source"] == "generated" else "orange"
     warnings = "".join(
         f'<div class="mg-variant-warning">{ui.icon("exclamation-triangle")}'
-        f"<span>Trop long : {escape(warning)}.</span></div>"
+        f"<span>{escape(warning)}.</span></div>"
         for warning in version.get("warnings", [])
     )
 

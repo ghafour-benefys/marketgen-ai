@@ -17,6 +17,7 @@ from app.ai.rules import (
     char_count,
     get_rules,
     length_violations,
+    script_problems,
 )
 from app.core.enums import CalendarStatus
 from app.core.planned_models import CalendarEntry
@@ -150,6 +151,8 @@ class PlatformGeneration:
     shortened: bool = False  # une version raccourcie a été demandée
     overflow_before: list[LengthViolation] = field(default_factory=list)
     overflow_after: list[LengthViolation] = field(default_factory=list)
+    script_regenerated: bool = False  # des mots mélangeaient deux alphabets
+    mixed_words_after: list[str] = field(default_factory=list)
 
 
 def build_context(
@@ -203,7 +206,63 @@ def _violations(variants: list[GeneratedVariant], rules: PlatformRules) -> list[
     return [problem for variant in variants for problem in length_violations(variant, rules)]
 
 
+def _mixed_words(variants: list[GeneratedVariant]) -> dict[str, list[str]]:
+    """Variante -> mots mélangeant deux alphabets (variantes fautives uniquement)."""
+    found = {variant.variant_type: script_problems(variant) for variant in variants}
+    return {variant_type: words for variant_type, words in found.items() if words}
+
+
 async def generate_for_platform(
+    gateway: AIGateway,
+    context: dict[str, Any],
+    platform: str,
+    variant_types: list[str],
+    user_id: uuid.UUID | None,
+    previous: dict[str, Any] | None = None,
+) -> PlatformGeneration:
+    """Génère les variantes d'une plateforme, puis régénère une fois celles dont un mot
+    mélange deux alphabets (ex. « بريتuel »), quel que soit le fournisseur qui a répondu."""
+    generation = await _generate_and_shorten(
+        gateway, context, platform, variant_types, user_id, previous
+    )
+    faulty = _mixed_words(generation.variants)
+    if not faulty:
+        return generation
+
+    generation.script_regenerated = True
+    logger.warning("Alphabets mélangés pour %s (%s) : régénération", platform, faulty)
+    try:
+        retry = await _generate_and_shorten(
+            gateway,
+            {**context, "script_problems": sorted({w for words in faulty.values() for w in words})},
+            platform,
+            list(faulty),
+            user_id,
+            previous,
+        )
+    except AIOutputError:
+        logger.warning("Régénération inexploitable pour %s : version d'origine gardée", platform)
+        retry = None
+    if retry is not None:
+        replacements = {variant.variant_type: variant for variant in retry.variants}
+        still_faulty = _mixed_words(retry.variants)
+        generation.variants = [
+            # La nouvelle version remplace l'ancienne si elle fait mieux.
+            replacements[variant.variant_type]
+            if variant.variant_type in replacements
+            and len(still_faulty.get(variant.variant_type, [])) < len(faulty[variant.variant_type])
+            else variant
+            for variant in generation.variants
+        ]
+        generation.llm_call_id = retry.llm_call_id
+        generation.overflow_after = _violations(generation.variants, get_rules(platform))
+    generation.mixed_words_after = sorted(
+        {word for words in _mixed_words(generation.variants).values() for word in words}
+    )
+    return generation
+
+
+async def _generate_and_shorten(
     gateway: AIGateway,
     context: dict[str, Any],
     platform: str,
@@ -288,7 +347,12 @@ def _version_read(version: ContentVersion, platform: str) -> VersionRead:
         created_at=version.created_at,
     )
     rules = get_rules(platform)
-    read.warnings = [problem.describe() for problem in length_violations(read, rules)]
+    read.warnings = [
+        f"Trop long : {problem.describe()}" for problem in length_violations(read, rules)
+    ]
+    mixed = script_problems(read)
+    if mixed:
+        read.warnings.append(f"Mots mélangeant deux alphabets : {', '.join(mixed)}")
     read.char_count, read.char_limit, read.char_scope = char_count(read, rules)
     return read
 

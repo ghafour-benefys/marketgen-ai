@@ -31,6 +31,9 @@ Plateforme : {{ rules.label }} (<plateforme>{{ platform }}</plateforme>)
 Langue de rédaction : {{ language_instruction }} (<langue>{{ language }}</langue>). Tous les
 champs de texte sont rédigés dans cette langue ; seules les clés JSON et les valeurs
 de « platform » et « variant_type » restent telles quelles.
+Chaque mot s'écrit dans un seul alphabet : jamais de lettres arabes et latines (ou
+cyrilliques) dans le même mot. Un nom propre gardé en alphabet latin reste entier et
+séparé du reste par des espaces.
 
 Format de sortie : réponds uniquement par un objet JSON, sans texte autour ni balises
 de code. Variantes attendues, dans cet ordre : <variantes>{{ variant_types | join(",") }}</variantes>.

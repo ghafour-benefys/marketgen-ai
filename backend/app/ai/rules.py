@@ -1,5 +1,7 @@
 """Chargement de platform_rules.yaml et contrôle des longueurs."""
 
+import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -105,3 +107,40 @@ def length_violations(texts: Any, rules: PlatformRules) -> list[LengthViolation]
                 LengthViolation(field="post", length=length, limit=rules.post_max_chars)
             )
     return violations
+
+
+# --------------------------------------------------------------------------- #
+# Mots mélangeant deux alphabets
+# --------------------------------------------------------------------------- #
+_SCRIPTS = ("ARABIC", "LATIN", "CYRILLIC")
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)  # suites de lettres (les chiffres séparent)
+TEXT_FIELDS = ("hook", "body", "cta", "email_subject", "email_preview", "pin_title")
+
+
+def _script(character: str) -> str | None:
+    name = unicodedata.name(character, "")
+    return next((script for script in _SCRIPTS if name.startswith(script)), None)
+
+
+def mixed_script_words(text: str | None) -> list[str]:
+    """Mots dont les lettres viennent de deux alphabets, comme « بريتuel » (arabe + latin)
+    ou « Jоd » (latin + cyrillique). Un nom en alphabet latin isolé dans un texte arabe
+    n'est pas concerné : seul le mélange à l'intérieur d'un même mot est une erreur."""
+    found: dict[str, None] = {}
+    for word in _WORD.findall(text or ""):
+        scripts = {script for script in map(_script, word) if script}
+        if len(scripts) > 1:
+            found.setdefault(word)
+    return list(found)
+
+
+def script_problems(texts: Any) -> list[str]:
+    """Mots fautifs dans tous les champs de texte d'une variante (scènes et mots-clés inclus)."""
+    values = [getattr(texts, field, None) for field in TEXT_FIELDS]
+    values += list(getattr(texts, "video_script", None) or [])
+    values += list(getattr(texts, "keywords", None) or [])
+    found: dict[str, None] = {}
+    for value in values:
+        for word in mixed_script_words(value):
+            found.setdefault(word)
+    return list(found)

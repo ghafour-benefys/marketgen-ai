@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 
-from app.ai.rules import get_rules
+from app.ai.rules import get_rules, mixed_script_words
 from app.core.config import get_settings
 from tests.conftest import API, create_brand, table_rows
 from tests.fakes import FakeProvider
@@ -239,7 +239,7 @@ async def test_text_still_too_long_after_shortening_is_kept_with_a_warning(
 
     assert len(fake_llm.calls) == 2  # une seule demande de raccourcissement
     assert contents[0]["version"]["warnings"] == [
-        f"l'objet fait {limit + 5} caractères (maximum {limit})"
+        f"Trop long : l'objet fait {limit + 5} caractères (maximum {limit})"
     ]
 
 
@@ -564,3 +564,60 @@ async def test_instagram_gets_fifteen_to_twenty_hashtags(
 
     assert all(len(content["version"]["hashtags"]) == 20 for content in contents)  # plafonné
     assert "entre 15 et 20" in fake_llm.calls[0]["messages"][0]["content"]
+
+
+# --------------------------------------------------------------------------- #
+# Mots mélangeant deux alphabets (darija, arabe…)
+# --------------------------------------------------------------------------- #
+def test_mixed_script_words_are_detected():
+    assert mixed_script_words("شحال زوين نهار تبداه بريتuel هادئ") == ["بريتuel"]
+    assert mixed_script_words("خلاصة د Jоd دالخدمة") == ["Jоd"]  # « о » cyrillique
+    # Un nom latin isolé, des chiffres, des emojis ou de la ponctuation ne posent pas problème.
+    assert mixed_script_words("السيروم ديال Éclat Atlas بـ 249 درهم ✨ (100% طبيعي)") == []
+    assert mixed_script_words("Un rituel naturel à l'huile d'argan.") == []
+    assert mixed_script_words(None) == []
+
+
+async def test_variants_with_mixed_script_words_are_regenerated(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    fake_llm.queue(_batch("instagram", body="نهار تبداه بريتuel هادئ"))
+    brief = await _create_brief(client, alice, cosmetics, language="darija")
+
+    contents = await _generate(client, alice, brief)
+
+    assert len(fake_llm.calls) == 2  # une génération, puis UNE régénération
+    system, user = (message["content"] for message in fake_llm.calls[1]["messages"])
+    assert "بريتuel" in user and "mélangeant deux alphabets" in user
+    for content in contents:
+        assert mixed_script_words(content["version"]["body"]) == []
+        assert content["version"]["warnings"] == []
+
+
+async def test_only_the_faulty_variant_is_regenerated(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    batch = json.loads(_batch("instagram"))
+    batch["variants"][1]["hook"] = "عناية بريتuel"
+    fake_llm.queue(json.dumps(batch, ensure_ascii=False))
+    brief = await _create_brief(client, alice, cosmetics, language="darija")
+
+    contents = await _generate(client, alice, brief)
+
+    assert "<variantes>informative</variantes>" in fake_llm.calls[1]["messages"][0]["content"]
+    assert [content["variant_type"] for content in contents] == list(VARIANTS)
+    assert contents[0]["version"]["hook"] == "Accroche emotional"  # variante saine conservée
+    assert mixed_script_words(contents[1]["version"]["hook"]) == []
+
+
+async def test_mixed_words_left_after_regeneration_are_reported(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    faulty = _batch("instagram", body="نهار تبداه بريتuel هادئ")
+    fake_llm.queue(faulty, faulty)
+    brief = await _create_brief(client, alice, cosmetics, language="darija")
+
+    contents = await _generate(client, alice, brief)
+
+    assert len(fake_llm.calls) == 2  # jamais plus d'une régénération
+    assert contents[0]["version"]["warnings"] == ["Mots mélangeant deux alphabets : بريتuel"]

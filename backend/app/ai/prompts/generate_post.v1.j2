@@ -73,6 +73,11 @@ Version actuelle de cette variante, dont l'utilisateur n'est pas satisfait :
 {% endif %}
 </donnees_utilisateur>
 
+{% if script_problems is defined and script_problems %}
+Ta réponse précédente contenait des mots mélangeant deux alphabets dans le même mot :
+{{ script_problems | join(", ") | ud }}. Réécris entièrement ces variantes sans aucun mot de
+ce genre : écris le mot complet dans l'alphabet de la langue demandée, ou remplace-le.
+{% endif %}
 {% if previous %}
 Propose une nouvelle version de cette variante, nettement différente de la version
 actuelle (autre accroche, autre construction), au format JSON demandé.
