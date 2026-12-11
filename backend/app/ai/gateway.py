@@ -1,7 +1,7 @@
 """Passerelle IA : point d'entrée unique des modules vers le modèle de langage.
 
-`AIGateway.run()` rend le prompt (Jinja2), appelle le fournisseur avec la
-température de la tâche, extrait et valide le JSON (Pydantic), tente UNE
+`AIGateway.run()` rend le prompt (Jinja2), appelle Gemini en lui demandant
+une sortie JSON conforme au schéma, extrait et valide le JSON (Pydantic), tente UNE
 réparation si la sortie est invalide, et journalise chaque appel dans llm_calls.
 """
 
@@ -165,8 +165,10 @@ class AIGateway:
         settings = TASKS[task]
         messages = render_prompt(template, context)
 
+        json_schema = output_schema.model_json_schema()
+
         result, call_id = await self._call(
-            task, messages, settings.temperature, settings.max_tokens, user_id
+            task, messages, settings.temperature, settings.max_tokens, user_id, json_schema
         )
         try:
             output = _parse(result.text, output_schema, validation_context)
@@ -180,7 +182,12 @@ class AIGateway:
             ]
 
         result, call_id = await self._call(
-            f"{task}.repair", repair_messages, REPAIR_TEMPERATURE, settings.max_tokens, user_id
+            f"{task}.repair",
+            repair_messages,
+            REPAIR_TEMPERATURE,
+            settings.max_tokens,
+            user_id,
+            json_schema,
         )
         try:
             output = _parse(result.text, output_schema, validation_context)
@@ -198,9 +205,10 @@ class AIGateway:
         temperature: float,
         max_tokens: int,
         user_id: uuid.UUID | None,
+        json_schema: dict[str, Any] | None = None,
     ):
         started = time.perf_counter()
-        result = await self.provider.complete(messages, temperature, max_tokens)
+        result = await self.provider.complete(messages, temperature, max_tokens, json_schema)
         latency_ms = round((time.perf_counter() - started) * 1000)
         call_id = await self._log(task, result, latency_ms, user_id)
         return result, call_id

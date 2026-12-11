@@ -19,12 +19,14 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
-    # Couche IA. LLM_PROVIDER : "anthropic" (réel) ou "fake" (réponses fixes : tests, démo).
-    llm_provider: str = "anthropic"
-    llm_api_key: str | None = None
-    llm_model: str = "claude-opus-5-5"
-    llm_effort: str = "low"
+    # Couche IA : Google Gemini. La clé n'a pas de valeur par défaut et ne quitte pas le serveur.
+    gemini_api_key: str | None = None
+    # Modèle généraliste recommandé par Google (https://aistudio.google.com/docs/latest-model).
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_thinking_level: str = "low"  # low | medium | high | xhigh
     llm_timeout_seconds: float = 60.0
+    # Limite d'usage : appels au modèle par utilisateur sur 24 heures glissantes (0 = illimité).
+    ai_daily_call_limit: int = 100
 
 
 @lru_cache

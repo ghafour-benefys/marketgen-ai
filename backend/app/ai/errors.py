@@ -11,7 +11,7 @@ class AIError(Exception):
 
 
 class AIConfigurationError(AIError):
-    """Fournisseur absent, inconnu ou clé d'API manquante / refusée."""
+    """Clé d'API manquante ou refusée, modèle introuvable."""
 
     status_code = 503
 
@@ -22,6 +22,17 @@ class LLMProviderError(AIError):
     def __init__(self, message: str, status_code: int = 502) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class AIQuotaError(LLMProviderError):
+    """Quota dépassé : celui de la clé Gemini, ou la limite d'usage de l'utilisateur."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=429)
+
+
+class AIEmptyResponseError(LLMProviderError):
+    """Le modèle a répondu sans aucun texte."""
 
 
 class AIOutputError(AIError):

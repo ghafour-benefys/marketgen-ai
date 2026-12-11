@@ -1,21 +1,23 @@
-"""Fournisseurs LLM.
+"""Fournisseur LLM : Google Gemini, seul modèle de langage de la plateforme.
 
-`LLMProvider` est l'interface commune. `AnthropicProvider` appelle l'API Claude ;
-`FakeProvider` renvoie des réponses JSON fixes (tests, démonstration hors ligne).
-Le fournisseur actif est choisi par LLM_PROVIDER / LLM_API_KEY / LLM_MODEL.
+`LLMProvider` est l'interface commune ; `GeminiProvider` appelle l'API Gemini avec
+le SDK officiel `google-genai` (API Interactions). La clé (GEMINI_API_KEY) et le
+modèle (GEMINI_MODEL) viennent de la configuration : rien n'est écrit en dur ici.
 """
 
-import asyncio
-import json
-import re
 from abc import ABC, abstractmethod
-from collections import deque
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.ai.errors import AIConfigurationError, LLMProviderError
+import httpx
+
+from app.ai.errors import (
+    AIConfigurationError,
+    AIEmptyResponseError,
+    AIQuotaError,
+    LLMProviderError,
+)
 from app.core.config import get_settings
 
 Message = dict[str, str]  # {"role": "system" | "user" | "assistant", "content": "..."}
@@ -34,24 +36,30 @@ class LLMProvider(ABC):
 
     @abstractmethod
     async def complete(
-        self, messages: list[Message], temperature: float, max_tokens: int
+        self,
+        messages: list[Message],
+        temperature: float,
+        max_tokens: int,
+        json_schema: dict[str, Any] | None = None,
     ) -> LLMResult:
-        """Envoie la conversation au modèle et renvoie sa réponse texte."""
+        """Envoie la conversation au modèle et renvoie sa réponse texte.
+
+        `json_schema` (facultatif) demande au modèle une sortie JSON conforme."""
 
 
 # --------------------------------------------------------------------------- #
 # Coût estimé
 # --------------------------------------------------------------------------- #
-# Prix publics en dollars par million de jetons (entrée, sortie), au 2026-11.
+# Prix publics de l'offre payante, en dollars par million de jetons (entrée, sortie),
+# relevés le 2026-12-11 sur https://aistudio.google.com/docs/pricing. Le prix de sortie
+# inclut les jetons de réflexion. Sur l'offre gratuite, le coût réel est nul.
+# gemini-3.8-flash : tarif valable jusqu'au 2026-12-31 (1,50 / 7,50 ensuite).
 PRICES_PER_MTOK: dict[str, tuple[float, float]] = {
-    "claude-fable-5-2": (8.00, 40.00),
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-opus-5": (5.00, 25.00),
-    "claude-opus-4-8": (5.00, 25.00),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-sonnet-5": (2.00, 10.00),
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-haiku-4-5": (1.00, 5.00),
+    "gemini-4-carbon": (4.00, 20.00),
+    "gemini-4-neon": (3.00, 15.00),
+    "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
 }
 
 
@@ -62,259 +70,170 @@ def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> flo
 
 
 # --------------------------------------------------------------------------- #
-# Anthropic (Claude)
+# Google Gemini
 # --------------------------------------------------------------------------- #
-# Modèles à réflexion adaptative : ils refusent `temperature` (erreur 400).
-_ADAPTIVE_THINKING = (
-    "claude-fable",
-    "claude-mythos",
-    "claude-opus-5",
-    "claude-opus-4-8",
-    "claude-opus-4-7",
-    "claude-opus-4-6",
-    "claude-sonnet-5",
-    "claude-sonnet-4-6",
-    "claude-haiku-5",
-)
-# Modèles qui acceptent le repli côté serveur en cas de refus (`fallbacks`).
-_SERVER_FALLBACK = ("claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2")
-_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Codes renvoyés par l'API quand la génération est bloquée (voir /docs/api-errors).
+_BLOCKED_CODES = {
+    "safety",
+    "recitation",
+    "language",
+    "prohibited_content",
+    "spii",
+    "blocklist",
+    "content_blocked",
+}
+_ROLE_LABELS = {"user": "Demande", "assistant": "Ta réponse précédente"}
 
 
-class AnthropicProvider(LLMProvider):
-    name = "anthropic"
+def _as_input(messages: list[Message]) -> str:
+    """Conversation hors message système, en un seul texte.
 
-    def __init__(self, api_key: str, model: str, effort: str = "low", timeout: float = 60.0):
-        import anthropic  # import tardif : inutile avec FakeProvider
+    Un échange à plusieurs tours (demande de réparation) est aplati, chaque tour
+    étant annoncé par son rôle."""
+    turns = [m for m in messages if m["role"] != "system"]
+    if len(turns) == 1:
+        return turns[0]["content"]
+    return "\n\n".join(
+        f"### {_ROLE_LABELS.get(turn['role'], turn['role'])}\n{turn['content']}" for turn in turns
+    )
 
-        self._anthropic = anthropic
-        self._client = anthropic.AsyncAnthropic(api_key=api_key, timeout=timeout, max_retries=1)
+
+def _status_code(error: Exception) -> int | None:
+    """Code HTTP porté par une erreur du SDK (`status_code` ou `code` selon la classe)."""
+    for attribute in ("status_code", "code"):
+        value = getattr(error, attribute, None)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def _translate(error: Exception, model: str) -> Exception:
+    """Erreur du SDK ou du réseau -> erreur de la couche IA, avec un message affichable."""
+    status = _status_code(error)
+    if status in (401, 403):
+        return AIConfigurationError(
+            "La clé d'API Gemini est refusée (invalide, expirée ou bloquée). "
+            "Vérifiez GEMINI_API_KEY."
+        )
+    if status == 402:
+        return AIConfigurationError(
+            "Le compte Google associé à la clé Gemini exige un moyen de paiement actif."
+        )
+    if status == 404:
+        return AIConfigurationError(
+            f"Le modèle « {model} » est introuvable. Vérifiez GEMINI_MODEL."
+        )
+    if status == 429:
+        return AIQuotaError(
+            "Le quota Gemini est dépassé (limite par minute ou quota du jour). "
+            "Patientez un instant, ou vérifiez le quota de votre clé dans Google AI Studio."
+        )
+    if status == 504 or isinstance(error, httpx.TimeoutException | TimeoutError):
+        return LLMProviderError("Gemini n'a pas répondu à temps. Réessayez.", status_code=504)
+    if status is not None and status >= 500:
+        return LLMProviderError(
+            "Gemini est momentanément indisponible. Réessayez dans un instant.", status_code=503
+        )
+    if status is not None:
+        return LLMProviderError(f"Gemini a refusé la demande (erreur {status}).")
+    name = type(error).__name__
+    if "Timeout" in name:
+        return LLMProviderError("Gemini n'a pas répondu à temps. Réessayez.", status_code=504)
+    if isinstance(error, httpx.TransportError) or "Connection" in name:
+        return LLMProviderError(
+            "Impossible de joindre Gemini. Vérifiez la connexion réseau du serveur.",
+            status_code=503,
+        )
+    return LLMProviderError("L'appel à Gemini a échoué de façon inattendue.")
+
+
+class GeminiProvider(LLMProvider):
+    name = "gemini"
+
+    def __init__(
+        self, api_key: str, model: str, thinking_level: str = "low", timeout: float = 60.0
+    ) -> None:
+        from google import genai
+        from google.genai import types
+
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=int(timeout * 1000),  # millisecondes
+                # 2 tentatives = 1 nouvel essai automatique (erreur réseau, 429, 5xx).
+                retry_options=types.HttpRetryOptions(attempts=2),
+            ),
+        )
         self.model = model
-        self.effort = effort
+        self.thinking_level = thinking_level
 
     def _request(
-        self, messages: list[Message], temperature: float, max_tokens: int
+        self, messages: list[Message], max_tokens: int, json_schema: dict[str, Any] | None
     ) -> dict[str, Any]:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         request: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": max_tokens,
-            "messages": [m for m in messages if m["role"] != "system"],
+            "input": _as_input(messages),
+            # `temperature` n'est pas transmis : les modèles Gemini 4 l'ignorent et l'API
+            # annonce qu'elle le refusera. La profondeur se règle par `thinking_level`.
+            "generation_config": {
+                "max_output_tokens": max_tokens,
+                "thinking_level": self.thinking_level,
+            },
+            "store": False,  # aucune conversation conservée côté Google
         }
         if system:
-            request["system"] = system
-        if self.model.startswith(_ADAPTIVE_THINKING):
-            # Sur ces modèles la profondeur se règle par `effort` ; `temperature` est
-            # refusé par l'API et n'est donc pas transmis.
-            request["thinking"] = {"type": "adaptive"}
-            request["output_config"] = {"effort": self.effort}
-        else:
-            request["temperature"] = temperature
+            request["system_instruction"] = system
+        if json_schema is not None:
+            request["response_format"] = {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": json_schema,
+            }
         return request
 
     async def complete(
-        self, messages: list[Message], temperature: float, max_tokens: int
+        self,
+        messages: list[Message],
+        temperature: float,
+        max_tokens: int,
+        json_schema: dict[str, Any] | None = None,
     ) -> LLMResult:
-        anthropic = self._anthropic
-        request = self._request(messages, temperature, max_tokens)
+        request = self._request(messages, max_tokens, json_schema)
         try:
-            if self.model.startswith(_SERVER_FALLBACK):
-                # En cas de refus du modèle principal, l'API rejoue la requête sur un
-                # modèle de repli dans le même appel.
-                response = await self._client.beta.messages.create(
-                    betas=[_FALLBACK_BETA], fallbacks="default", **request
-                )
-            else:
-                response = await self._client.messages.create(**request)
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
-            raise AIConfigurationError(
-                "La clé d'API du fournisseur IA est refusée. Vérifiez LLM_API_KEY."
-            ) from exc
-        except anthropic.NotFoundError as exc:
-            raise AIConfigurationError(
-                f"Le modèle « {self.model} » est introuvable. Vérifiez LLM_MODEL."
-            ) from exc
-        except anthropic.RateLimitError as exc:
-            raise LLMProviderError(
-                "Le fournisseur IA limite temporairement les demandes. Réessayez dans un instant.",
-                status_code=503,
-            ) from exc
-        except anthropic.APITimeoutError as exc:
-            raise LLMProviderError(
-                "Le fournisseur IA n'a pas répondu à temps.", status_code=504
-            ) from exc
-        except anthropic.APIStatusError as exc:
-            status = 503 if exc.status_code >= 500 else 502
-            raise LLMProviderError(
-                f"Le fournisseur IA a renvoyé une erreur ({exc.status_code}).", status_code=status
-            ) from exc
-        except anthropic.APIConnectionError as exc:
-            raise LLMProviderError(
-                "Impossible de joindre le fournisseur IA.", status_code=503
-            ) from exc
+            interaction = await self._client.aio.interactions.create(**request)
+        except Exception as error:  # le SDK a plusieurs hiérarchies d'erreurs : on trie par code
+            raise _translate(error, self.model) from error
 
-        if response.stop_reason == "refusal":
-            raise LLMProviderError("Le modèle a refusé de traiter cette demande.")
-        text = "".join(block.text for block in response.content if block.type == "text")
+        codes = {str(item.code) for item in (interaction.errors or []) if item.code}
+        if codes & _BLOCKED_CODES:
+            raise LLMProviderError(
+                "Gemini a bloqué cette demande (filtre de contenu). Reformulez le brief."
+            )
+        text = (interaction.output_text or "").strip()
+        if interaction.status == "incomplete" and not text:
+            raise AIEmptyResponseError(
+                "Gemini a atteint sa limite de longueur avant de répondre. Réessayez."
+            )
+        if interaction.status in ("failed", "cancelled", "budget_exceeded"):
+            raise LLMProviderError(
+                f"Gemini n'a pas terminé la génération (état : {interaction.status})."
+            )
+        if not text:
+            raise AIEmptyResponseError("Gemini a renvoyé une réponse vide. Réessayez.")
+
+        usage = interaction.usage
+        prompt_tokens = (usage.total_input_tokens or 0) if usage else 0
+        output_tokens = (usage.total_output_tokens or 0) if usage else 0
+        thought_tokens = (usage.total_thought_tokens or 0) if usage else 0
+        total_tokens = (usage.total_tokens or 0) if usage else 0
+        # Jetons facturés en sortie = réponse + réflexion. Le total de l'API fait foi.
+        completion_tokens = max(output_tokens + thought_tokens, total_tokens - prompt_tokens)
         return LLMResult(
             text=text,
-            prompt_tokens=response.usage.input_tokens,
-            completion_tokens=response.usage.output_tokens,
-            model=response.model,
-        )
-
-
-# --------------------------------------------------------------------------- #
-# Fournisseur factice
-# --------------------------------------------------------------------------- #
-_SAMPLES: dict[str, dict[str, str]] = {
-    "fr": {
-        "hook": "Exemple de démonstration : votre peau mérite mieux qu'une routine au hasard.",
-        "body": "Ceci est un contenu factice produit par FakeProvider. Il montre la structure "
-        "attendue : une accroche, un développement en quelques phrases, puis un appel à l'action.",
-        "cta": "Découvrez la gamme",
-        "scene": "Plan rapproché sur le produit, texte à l'écran.",
-    },
-    "en": {
-        "hook": "Demo sample: your skin deserves better than a random routine.",
-        "body": "This is placeholder content produced by FakeProvider. It shows the expected "
-        "structure: a hook, a short development, then a call to action.",
-        "cta": "Discover the range",
-        "scene": "Close-up on the product, on-screen text.",
-    },
-    "ar": {
-        "hook": "مثال تجريبي: بشرتك تستحق أكثر من روتين عشوائي.",
-        "body": "هذا محتوى تجريبي من FakeProvider يوضح البنية المتوقعة: جملة افتتاحية، "
-        "ثم شرح قصير، ثم دعوة إلى اتخاذ إجراء.",
-        "cta": "اكتشفي المجموعة",
-        "scene": "لقطة قريبة للمنتج مع نص على الشاشة.",
-    },
-    "darija": {
-        "hook": "مثال تجريبي: البشرة ديالك تستاهل كثر من روتين عشوائي.",
-        "body": "هادا محتوى تجريبي من FakeProvider كيبيّن الشكل المطلوب: جملة كتجبد الانتباه، "
-        "شرح قصير، ومن بعد دعوة باش تدير شي حاجة.",
-        "cta": "كتاشفي المجموعة",
-        "scene": "لقطة قريبة على المنتوج مع كتابة فالشاشة.",
-    },
-}
-_VARIANT_PREFIX = {
-    "emotional": {"fr": "Émotion", "en": "Emotion", "ar": "عاطفي", "darija": "عاطفي"},
-    "informative": {
-        "fr": "Information",
-        "en": "Information",
-        "ar": "معلوماتي",
-        "darija": "معلوماتي",
-    },
-    "promotional": {"fr": "Offre", "en": "Offer", "ar": "عرض", "darija": "عرض"},
-}
-_FAKE_BRAND_BRIEF = {
-    "style_summary": "Exemple de démonstration : une marque proche de ses clientes, "
-    "qui explique simplement et valorise le naturel.",
-    "tone_guidelines": [
-        "Tutoyer ou vouvoyer de façon constante selon la plateforme.",
-        "Privilégier des phrases courtes et concrètes.",
-        "Appuyer chaque promesse sur un bénéfice vérifiable.",
-    ],
-    "vocabulary_to_use": ["naturel", "éclat", "routine", "douceur"],
-    "vocabulary_to_avoid": ["miracle", "anti-âge", "chimique"],
-    "content_strategies": [
-        {
-            "name": "Pédagogie de la routine",
-            "description": "Expliquer les gestes et les ingrédients, étape par étape.",
-            "example_topics": ["Routine du matin en 3 gestes", "À quoi sert un sérum ?"],
-        },
-        {
-            "name": "Preuve par les clientes",
-            "description": "Mettre en avant des témoignages et des avant/après honnêtes.",
-            "example_topics": ["Le retour de Salma après 30 jours", "Vos questions, nos réponses"],
-        },
-        {
-            "name": "Coulisses de la marque",
-            "description": "Montrer la fabrication, l'origine des ingrédients et l'équipe.",
-            "example_topics": ["D'où vient notre huile d'argan", "Une journée à l'atelier"],
-        },
-    ],
-}
-
-
-def _tag(prompt: str, name: str, default: str) -> str:
-    match = re.search(rf"<{name}>\s*([^<]+?)\s*</{name}>", prompt)
-    return match.group(1) if match else default
-
-
-def _fake_variant(platform: str, variant_type: str, language: str) -> dict[str, Any]:
-    sample = _SAMPLES.get(language, _SAMPLES["fr"])
-    prefix = _VARIANT_PREFIX.get(variant_type, {}).get(language, variant_type)
-    variant: dict[str, Any] = {
-        "platform": platform,
-        "variant_type": variant_type,
-        "hook": f"{prefix} — {sample['hook']}"[:90],
-        "body": sample["body"],
-        "cta": sample["cta"],
-        "hashtags": [],
-    }
-    if platform == "email":
-        variant["email_subject"] = f"{prefix} — {sample['cta']}"[:60]
-        variant["email_preview"] = sample["hook"][:100]
-    else:
-        count = {"instagram": 9, "facebook": 2, "linkedin": 4, "tiktok": 4}.get(platform, 3)
-        variant["hashtags"] = [f"demo{index}" for index in range(1, count + 1)]
-    if platform == "tiktok":
-        variant["video_script"] = [f"{index}. {sample['scene']}" for index in range(1, 4)]
-    return variant
-
-
-@dataclass
-class FakeProvider(LLMProvider):
-    """Aucun appel réseau.
-
-    Sans réponses scriptées, renvoie un JSON valide adapté au prompt reçu (tâche,
-    plateforme, variantes et langue y sont lues entre balises). `responses` impose
-    les prochaines réponses, dans l'ordre : utile pour tester un JSON invalide ou
-    un texte trop long. `calls` garde la trace de chaque appel.
-    """
-
-    responses: Iterable[str] = ()
-    delay: float = 0.0
-    model: str = "fake-model"
-    name: str = "fake"
-    calls: list[dict[str, Any]] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self._queue: deque[str] = deque(self.responses)
-
-    def queue(self, *responses: str) -> None:
-        self._queue.extend(responses)
-
-    def _canned(self, messages: list[Message]) -> str:
-        prompt = "\n".join(message["content"] for message in messages)
-        task = _tag(prompt, "tache", "generate_post")
-        if task == "brand_brief":
-            return json.dumps(_FAKE_BRAND_BRIEF, ensure_ascii=False)
-        platform = _tag(prompt, "plateforme", "instagram")
-        language = _tag(prompt, "langue", "fr")
-        variant_types = [
-            item.strip()
-            for item in _tag(prompt, "variantes", "emotional,informative,promotional").split(",")
-        ]
-        variants = [_fake_variant(platform, variant, language) for variant in variant_types]
-        return json.dumps({"variants": variants}, ensure_ascii=False)
-
-    async def complete(
-        self, messages: list[Message], temperature: float, max_tokens: int
-    ) -> LLMResult:
-        self.calls.append(
-            {"messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        )
-        if self.delay:
-            await asyncio.sleep(self.delay)
-        text = self._queue.popleft() if self._queue else self._canned(messages)
-        prompt_chars = sum(len(message["content"]) for message in messages)
-        return LLMResult(
-            text=text,
-            prompt_tokens=max(1, prompt_chars // 4),
-            completion_tokens=max(1, len(text) // 4),
-            model=self.model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model=str(interaction.model or self.model),
         )
 
 
@@ -324,22 +243,14 @@ class FakeProvider(LLMProvider):
 @lru_cache
 def get_llm_provider() -> LLMProvider:
     settings = get_settings()
-    provider = settings.llm_provider.strip().lower()
-    if provider == "fake":
-        return FakeProvider()
-    if provider == "anthropic":
-        if not settings.llm_api_key:
-            raise AIConfigurationError(
-                "Le fournisseur IA n'est pas configuré : renseignez LLM_API_KEY dans .env, "
-                "puis redémarrez le service api."
-            )
-        return AnthropicProvider(
-            api_key=settings.llm_api_key,
-            model=settings.llm_model,
-            effort=settings.llm_effort,
-            timeout=settings.llm_timeout_seconds,
+    if not settings.gemini_api_key:
+        raise AIConfigurationError(
+            "L'IA n'est pas configurée : ajoutez votre clé dans GEMINI_API_KEY (fichier .env), "
+            "puis redémarrez le service api."
         )
-    raise AIConfigurationError(
-        f"Fournisseur IA inconnu : « {settings.llm_provider} ». Valeurs possibles pour "
-        "LLM_PROVIDER : anthropic, fake."
+    return GeminiProvider(
+        api_key=settings.gemini_api_key,
+        model=settings.gemini_model,
+        thinking_level=settings.gemini_thinking_level,
+        timeout=settings.llm_timeout_seconds,
     )

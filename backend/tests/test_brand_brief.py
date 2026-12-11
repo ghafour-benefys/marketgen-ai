@@ -4,8 +4,8 @@ import json
 
 from httpx import AsyncClient
 
-from app.ai.providers import FakeProvider
 from tests.conftest import API, create_brand, table_rows
+from tests.fakes import FakeProvider
 
 
 async def test_analyze_stores_the_brand_brief(

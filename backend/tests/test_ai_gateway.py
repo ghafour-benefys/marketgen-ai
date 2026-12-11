@@ -8,12 +8,13 @@ from pydantic import BaseModel
 
 from app.ai.errors import AIConfigurationError, AIOutputError
 from app.ai.gateway import TASKS, AIGateway, extract_json, render_prompt
-from app.ai.providers import FakeProvider, estimate_cost, get_llm_provider
+from app.ai.providers import estimate_cost, get_llm_provider
 from app.ai.rules import get_rules, length_violations, load_platform_rules
 from app.core.config import get_settings
 from app.modules.brands.schemas import BrandBrief
 from app.modules.content.schemas import GeneratedBatch
 from tests.conftest import register, table_rows
+from tests.fakes import FakeProvider
 
 BRAND_CONTEXT = {
     "brand": {
@@ -232,22 +233,21 @@ async def test_every_call_is_recorded_in_llm_calls(client: AsyncClient, session_
 
 
 def test_cost_is_estimated_from_tokens():
-    # 1 M de jetons en entrée et 1 M en sortie sur claude-opus-5-5 : 4 $ + 20 $.
-    assert estimate_cost("claude-opus-5-5", 1_000_000, 1_000_000) == pytest.approx(24.0)
+    # 1 M de jetons en entrée et 1 M en sortie sur gemini-4-hydrogen : 1,50 $ + 7,50 $.
+    assert estimate_cost("gemini-4-hydrogen", 1_000_000, 1_000_000) == pytest.approx(9.0)
     assert estimate_cost("modele-inconnu", 1000, 1000) == 0
 
 
 # --------------------------------------------------------------------------- #
 # Configuration du fournisseur
 # --------------------------------------------------------------------------- #
-def test_real_provider_without_api_key_is_a_clear_configuration_error(monkeypatch):
+def test_missing_api_key_is_a_clear_configuration_error(monkeypatch):
     settings = get_settings()
-    monkeypatch.setattr(settings, "llm_provider", "anthropic")
-    monkeypatch.setattr(settings, "llm_api_key", None)
+    monkeypatch.setattr(settings, "gemini_api_key", None)
     get_llm_provider.cache_clear()
     try:
         with pytest.raises(AIConfigurationError) as error:
             get_llm_provider()
-        assert "LLM_API_KEY" in error.value.message
+        assert "GEMINI_API_KEY" in error.value.message
     finally:
         get_llm_provider.cache_clear()

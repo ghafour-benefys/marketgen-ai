@@ -1,7 +1,6 @@
-"""Évaluation de la génération : rejoue 20 briefs avec le VRAI fournisseur.
+"""Évaluation de la génération : rejoue 20 briefs avec Gemini (clé de .env).
 
-    docker compose exec api python -m scripts.eval_briefs          # fournisseur de .env
-    docker compose exec api python -m scripts.eval_briefs --fake   # à blanc, sans réseau
+    docker compose exec api python -m scripts.eval_briefs
 
 Une marque de cosmétiques fictive, des objectifs, plateformes, langues et types de
 contenu variés. Le script passe par le même code que l'API (passerelle, gabarits,
@@ -10,7 +9,7 @@ validation, réparation, raccourcissement) mais n'écrit rien en base.
 Il affiche le taux de JSON valides et les dépassements de longueur, et se termine
 avec un code de sortie non nul si un brief n'a pas produit de JSON valide.
 
-Attention : avec le vrai fournisseur, ce script consomme des jetons facturés
+Attention : ce script consomme des jetons Gemini, facturés sur l'offre payante
 (21 appels au minimum : 1 analyse de marque + 20 générations de 3 variantes).
 """
 
@@ -22,7 +21,7 @@ from dataclasses import dataclass
 
 from app.ai.errors import AIError
 from app.ai.gateway import AIGateway
-from app.ai.providers import FakeProvider, LLMProvider, estimate_cost, get_llm_provider
+from app.ai.providers import LLMProvider, estimate_cost, get_llm_provider
 from app.modules.brands.schemas import BrandBrief
 from app.modules.content.schemas import VARIANT_TYPES
 from app.modules.content.service import PlatformGeneration, build_context, generate_for_platform
@@ -114,8 +113,8 @@ class _MeteredProvider(LLMProvider):
         self.completion_tokens = 0
         self.cost = 0.0
 
-    async def complete(self, messages, temperature, max_tokens):
-        result = await self.inner.complete(messages, temperature, max_tokens)
+    async def complete(self, messages, temperature, max_tokens, json_schema=None):
+        result = await self.inner.complete(messages, temperature, max_tokens, json_schema)
         self.calls += 1
         self.prompt_tokens += result.prompt_tokens
         self.completion_tokens += result.completion_tokens
@@ -160,17 +159,14 @@ async def _run_brief(
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--fake", action="store_true", help="FakeProvider : essai à blanc")
     parser.add_argument("--concurrency", type=int, default=4, help="appels simultanés (4)")
     args = parser.parse_args()
 
     try:
-        provider = _MeteredProvider(FakeProvider() if args.fake else get_llm_provider())
+        provider = _MeteredProvider(get_llm_provider())
     except AIError as error:
         print(f"Configuration : {error.message}", file=sys.stderr)
         return 2
-    if provider.name == "fake":
-        print("⚠  FakeProvider : essai à blanc, ces résultats ne mesurent pas un vrai modèle.\n")
     model = getattr(provider.inner, "model", "?")
     print(f"Fournisseur : {provider.name} — modèle : {model}\n")
 

@@ -6,10 +6,10 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 
-from app.ai.providers import FakeProvider
 from app.ai.rules import get_rules
 from app.core.config import get_settings
 from tests.conftest import API, create_brand, table_rows
+from tests.fakes import FakeProvider
 
 VARIANTS = ["emotional", "informative", "promotional"]
 

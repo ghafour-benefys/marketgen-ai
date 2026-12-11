@@ -22,12 +22,12 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Définissez DATABASE_URL dans .env (voir .env.example)}
       JWT_SECRET: ${JWT_SECRET:?Définissez JWT_SECRET dans .env (voir .env.example)}
-      # Couche IA : anthropic (réel, clé requise) ou fake (réponses fixes, sans réseau).
-      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
-      LLM_EFFORT: ${LLM_EFFORT:-low}
+      # Couche IA : Google Gemini. La clé n'est transmise qu'à ce service (jamais à streamlit).
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-low}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+      AI_DAILY_CALL_LIMIT: ${AI_DAILY_CALL_LIMIT:-100}
       WATCHFILES_FORCE_POLLING: "true"
     # Les migrations sont appliquées au démarrage ; `alembic upgrade head` reste
     # utilisable à la main (voir README).

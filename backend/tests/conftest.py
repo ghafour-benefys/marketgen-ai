@@ -11,9 +11,8 @@ from collections.abc import AsyncIterator
 
 # Doit précéder tout import de `app` : la configuration lit l'environnement.
 os.environ.setdefault("JWT_SECRET", secrets.token_hex(32))
-# Aucun test n'appelle un vrai fournisseur IA.
-os.environ["LLM_PROVIDER"] = "fake"
-os.environ["LLM_API_KEY"] = ""
+# Aucun test n'appelle Gemini : la clé est vidée et le fournisseur est remplacé.
+os.environ["GEMINI_API_KEY"] = ""
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/marketgen"
 )
@@ -33,10 +32,11 @@ from sqlalchemy.pool import NullPool  # noqa: E402
 
 import app.core.planned_models  # noqa: E402, F401
 import app.modules.content.models  # noqa: E402, F401
-from app.ai.providers import FakeProvider, get_llm_provider  # noqa: E402
+from app.ai.providers import get_llm_provider  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.database import Base, get_db, get_session_factory  # noqa: E402
 from app.main import app  # noqa: E402
+from tests.fakes import FakeProvider  # noqa: E402
 
 
 def _test_database_url() -> URL:
