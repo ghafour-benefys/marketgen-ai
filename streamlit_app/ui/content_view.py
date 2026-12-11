@@ -65,7 +65,7 @@ def text_html(version: dict[str, Any], language: str) -> str:
         parts.append(ui.badges([f"#{tag}" for tag in version["hashtags"]], "gris"))
     if version.get("keywords"):
         parts.append(
-            '<div class="mg-variant-field"><span>Mots-clés</span></div>'
+            '<div class="mg-variant-sublabel">Mots-clés</div>'
             + ui.badges(version["keywords"], "gris")
         )
     return f"<div {_direction(language)}>{''.join(parts)}</div>"
