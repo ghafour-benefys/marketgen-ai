@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.ai.gateway import Gateway
+from app.ai.quota import AIQuota
 from app.core.database import DbSession
 from app.modules.auth.service import CurrentUser
 from app.modules.brands.service import CurrentBrand
@@ -59,6 +60,7 @@ async def create_brief(payload: BriefCreate, brand: CurrentBrand, db: DbSession)
     "/briefs/{brief_id}/generate",
     response_model=list[ContentRead],
     status_code=status.HTTP_201_CREATED,
+    dependencies=[AIQuota],
 )
 async def generate(owned: OwnedBrief, user: CurrentUser, db: DbSession, gateway: Gateway):
     """Pour chaque plateforme du brief : 3 variantes (emotional, informative, promotional)."""
@@ -85,7 +87,9 @@ async def list_versions(owned: OwnedContent, db: DbSession):
     return await service.list_versions(db, content)
 
 
-@router.post("/contents/{content_id}/regenerate", response_model=ContentRead)
+@router.post(
+    "/contents/{content_id}/regenerate", response_model=ContentRead, dependencies=[AIQuota]
+)
 async def regenerate(owned: OwnedContent, user: CurrentUser, db: DbSession, gateway: Gateway):
     content, brief, brand = owned
     return await service.regenerate_content(db, gateway, content, brief, brand, user.id)

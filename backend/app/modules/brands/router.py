@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Response, status
 
 from app.ai.gateway import Gateway
+from app.ai.quota import AIQuota
 from app.core.database import DbSession
 from app.modules.auth.service import CurrentUser
 from app.modules.brands import service
@@ -59,7 +60,7 @@ async def update_brand(payload: BrandUpdate, brand: CurrentBrand, db: DbSession)
     return await service.update_brand(db, brand, payload)
 
 
-@router.post("/{brand_id}/analyze", response_model=BrandBrief)
+@router.post("/{brand_id}/analyze", response_model=BrandBrief, dependencies=[AIQuota])
 async def analyze_brand(brand: CurrentBrand, user: CurrentUser, db: DbSession, gateway: Gateway):
     """M1 — le modèle produit le Brand Brief et l'enregistre dans brands.brand_brief."""
     return await service.analyze_brand(db, gateway, brand, user.id)
