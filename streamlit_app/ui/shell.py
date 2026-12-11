@@ -14,6 +14,7 @@ from ui import components as ui
 from ui.theme import apply_theme
 
 LOGIN_PAGE = "pages/1_Connexion.py"
+LEGAL_PAGE = "pages/5_Informations_legales.py"
 
 # libellé -> (icône Bootstrap, page).
 NAV: dict[str, tuple[str, str]] = {
@@ -200,6 +201,7 @@ def _sidebar(current: str, user: dict[str, Any], brands: list[dict[str, Any]]):
             styles=NAV_STYLES,
         )
         _user_card(user)
+        st.page_link(LEGAL_PAGE, label="Mentions légales et confidentialité")
 
     if selected and selected != current:
         go(selected)

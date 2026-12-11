@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -16,17 +17,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import DbSession
-from app.core.mailer import Mailer
+from app.core.mailer import Mailer, MailerError
 from app.core.security import (
     TokenError,
     create_access_token,
     create_refresh_token,
-    decode_token,
+    decode_claims,
     hash_password,
     verify_password,
 )
 from app.modules.auth.models import EmailCode, LoginAttempt, User
 from app.modules.auth.schemas import TokenPair, UserRegister
+
+logger = logging.getLogger(__name__)
 
 
 class EmailAlreadyRegisteredError(Exception):
@@ -158,6 +161,21 @@ async def send_email_code(db: AsyncSession, user: User, purpose: str, mailer: Ma
             "Un code vient de vous être envoyé. Patientez une minute avant d'en demander un autre.",
             status_code=429,
         )
+    sent_today = (
+        await db.execute(
+            select(func.count())
+            .select_from(EmailCode)
+            .where(
+                EmailCode.user_id == user.id,
+                EmailCode.purpose == purpose,
+                EmailCode.created_at >= now - timedelta(hours=24),
+            )
+        )
+    ).scalar_one()
+    if settings.email_code_daily_limit > 0 and sent_today >= settings.email_code_daily_limit:
+        raise EmailCodeError(
+            "Trop de codes ont été demandés aujourd'hui. Réessayez demain.", status_code=429
+        )
 
     await db.execute(
         update(EmailCode)
@@ -214,6 +232,42 @@ async def verify_email(db: AsyncSession, user: User, code: str) -> User:
         await db.commit()
         await db.refresh(user)
     return user
+
+
+# --------------------------------------------------------------------------- #
+# Mot de passe oublié
+# --------------------------------------------------------------------------- #
+async def request_password_reset(db: AsyncSession, email: str, mailer: Mailer) -> None:
+    """Envoie un code de réinitialisation si le compte existe. Ne révèle jamais s'il existe."""
+    user = await get_user_by_email(db, email)
+    if user is None:
+        return
+    try:
+        await send_email_code(db, user, RESET, mailer)
+    except EmailCodeError:
+        return  # code déjà envoyé à l'instant, ou plafond quotidien atteint
+    except MailerError:
+        logger.error("Code de réinitialisation non envoyé : envoi d'e-mail impossible.")
+
+
+_RESET_REFUSED = "Ce code est incorrect ou a expiré. Demandez-en un nouveau."
+
+
+async def reset_password(db: AsyncSession, email: str, code: str, new_password: str) -> None:
+    user = await get_user_by_email(db, email)
+    if user is None:
+        raise EmailCodeError(_RESET_REFUSED)
+    try:
+        await consume_email_code(db, user, RESET, code)
+    except EmailCodeError as exc:
+        raise EmailCodeError(_RESET_REFUSED) from exc
+
+    user.password_hash = await run_in_threadpool(hash_password, new_password)
+    # Les sessions ouvertes avant ce changement sont fermées (voir _user_from_token).
+    user.password_changed_at = datetime.now(UTC).replace(microsecond=0)
+    user.email_verified = True  # le code prouve l'accès à la boîte e-mail
+    await db.execute(delete(LoginAttempt).where(LoginAttempt.email == user.email))
+    await db.commit()
 
 
 # --------------------------------------------------------------------------- #
@@ -286,20 +340,25 @@ def issue_tokens(user: User) -> TokenPair:
     )
 
 
-async def _get_user_from_subject(db: AsyncSession, subject: str) -> User | None:
+async def _user_from_token(db: AsyncSession, token: str, token_type: str) -> User:
+    """Utilisateur désigné par un jeton valide. Lève TokenError sinon."""
+    claims = decode_claims(token, token_type)
     try:
-        user_id = uuid.UUID(subject)
-    except ValueError:
-        return None
-    return await db.get(User, user_id)
+        user_id = uuid.UUID(claims["sub"])
+    except ValueError as exc:
+        raise TokenError("Jeton invalide.") from exc
+    user = await db.get(User, user_id)
+    if user is None:
+        raise TokenError("Jeton invalide.")
+    changed = user.password_changed_at
+    if changed is not None and int(claims.get("iat", 0)) < int(changed.timestamp()):
+        raise TokenError("Jeton invalide.")  # émis avant la réinitialisation du mot de passe
+    return user
 
 
 async def refresh_tokens(db: AsyncSession, refresh_token: str) -> tuple[User, TokenPair]:
     """Échange un jeton de rafraîchissement valide contre une nouvelle paire."""
-    subject = decode_token(refresh_token, "refresh")
-    user = await _get_user_from_subject(db, subject)
-    if user is None:
-        raise TokenError("Jeton invalide.")
+    user = await _user_from_token(db, refresh_token, "refresh")
     return user, issue_tokens(user)
 
 
@@ -321,14 +380,9 @@ async def get_current_user(
     if credentials is None:
         raise _unauthorized("Authentification requise.")
     try:
-        subject = decode_token(credentials.credentials, "access")
+        return await _user_from_token(db, credentials.credentials, "access")
     except TokenError as exc:
         raise _unauthorized(exc.message) from exc
-
-    user = await _get_user_from_subject(db, subject)
-    if user is None:
-        raise _unauthorized("Jeton invalide.")
-    return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]

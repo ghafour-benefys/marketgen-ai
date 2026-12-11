@@ -56,6 +56,11 @@ def create_refresh_token(subject: str) -> str:
 
 def decode_token(token: str, expected_type: TokenType) -> str:
     """Valide le jeton et renvoie son sujet (identifiant de l'utilisateur)."""
+    return decode_claims(token, expected_type)["sub"]
+
+
+def decode_claims(token: str, expected_type: TokenType) -> dict:
+    """Valide le jeton et renvoie son contenu (`sub`, `iat`, ...)."""
     settings = get_settings()
     try:
         claims = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
@@ -67,4 +72,4 @@ def decode_token(token: str, expected_type: TokenType) -> str:
     subject = claims.get("sub")
     if claims.get("type") != expected_type or not subject:
         raise TokenError("Jeton invalide.")
-    return subject
+    return claims

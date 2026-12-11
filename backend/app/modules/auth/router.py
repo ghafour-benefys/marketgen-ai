@@ -9,7 +9,9 @@ from app.modules.auth import service
 from app.modules.auth.schemas import (
     AuthResponse,
     EmailCodeRequest,
+    ForgotPasswordRequest,
     RefreshRequest,
+    ResetPasswordRequest,
     UserLogin,
     UserRead,
     UserRegister,
@@ -96,6 +98,20 @@ async def login(payload: UserLogin, request: Request, db: DbSession) -> AuthResp
             detail="Adresse e-mail ou mot de passe incorrect.",
         ) from exc
     return _auth_response(user, service.issue_tokens(user))
+
+
+@router.post("/forgot-password", status_code=status.HTTP_204_NO_CONTENT)
+async def forgot_password(payload: ForgotPasswordRequest, db: DbSession, mailer: MailerDep) -> None:
+    """Toujours 204 : la réponse ne dit pas si un compte existe pour cette adresse."""
+    await service.request_password_reset(db, payload.email, mailer)
+
+
+@router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> None:
+    try:
+        await service.reset_password(db, payload.email, payload.code, payload.new_password)
+    except service.EmailCodeError as exc:
+        raise _code_error(exc) from exc
 
 
 @router.post("/refresh", response_model=AuthResponse)

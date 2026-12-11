@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     email_code_ttl_minutes: int = 30
     email_code_max_attempts: int = 5
     email_code_resend_seconds: int = 60
+    # Codes envoyés par compte et par usage sur 24 heures : borne les essais possibles.
+    email_code_daily_limit: int = 5
     signup_limit_per_ip: int = 3
     # Connexion : échecs tolérés sur LOGIN_WINDOW_MINUTES pour un même couple
     # (adresse e-mail, adresse IP), puis pour une même adresse IP (0 = illimité).

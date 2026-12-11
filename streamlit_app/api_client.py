@@ -40,6 +40,7 @@ FIELD_LABELS = {
     "email": "L'adresse e-mail",
     "code": "Le code",
     "password": "Le mot de passe",
+    "new_password": "Le nouveau mot de passe",
     "full_name": "Le nom complet",
     "name": "Le nom",
     "sector": "Le secteur",
@@ -255,6 +256,26 @@ def verify_email(code: str) -> dict[str, Any]:
 
 def resend_verification() -> None:
     _request("POST", "/auth/resend-verification")
+
+
+def forgot_password(email: str) -> None:
+    _request(
+        "POST",
+        "/auth/forgot-password",
+        json={"email": email},
+        auth=False,
+        headers=_visitor_headers(),
+    )
+
+
+def reset_password(email: str, code: str, new_password: str) -> None:
+    _request(
+        "POST",
+        "/auth/reset-password",
+        json={"email": email, "code": code, "new_password": new_password},
+        auth=False,
+        headers=_visitor_headers(),
+    )
 
 
 def me() -> dict[str, Any]:
