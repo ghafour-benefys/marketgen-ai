@@ -15,6 +15,8 @@ FIELD_LABELS = {
     "body": "le corps",
     "email_subject": "l'objet",
     "email_preview": "le texte d'aperçu",
+    "pin_title": "le titre d'épingle",
+    "post": "la publication entière",
 }
 
 
@@ -36,10 +38,15 @@ class PlatformRules(BaseModel):
     email_subject_max_chars: int | None = None
     email_preview_max_chars: int | None = None
     script_scenes: Range | None = None
+    keywords: Range | None = None
+    pin_title_max_chars: int | None = None
+    post_max_chars: int | None = None
 
     def char_limits(self) -> dict[str, int]:
         """Champ -> longueur maximale en caractères."""
         limits = {"hook": self.hook_max_chars, "body": self.body_max_chars}
+        if self.pin_title_max_chars:
+            limits["pin_title"] = self.pin_title_max_chars
         if self.email_subject_max_chars:
             limits["email_subject"] = self.email_subject_max_chars
         if self.email_preview_max_chars:
@@ -68,6 +75,22 @@ def get_rules(platform: str) -> PlatformRules:
     return load_platform_rules()[platform]
 
 
+def assembled_post(texts: Any) -> str:
+    """Publication telle qu'elle est copiée : accroche, corps, appel à l'action, hashtags."""
+    hashtags = " ".join(f"#{tag}" for tag in getattr(texts, "hashtags", None) or [])
+    parts = [getattr(texts, "hook", ""), getattr(texts, "body", ""), getattr(texts, "cta", "")]
+    return "\n\n".join(part for part in [*parts, hashtags] if part)
+
+
+def char_count(texts: Any, rules: PlatformRules) -> tuple[int, int, str]:
+    """(longueur, limite, portée) du compteur affiché sous une variante.
+
+    Portée « post » quand le réseau limite la publication entière (X), sinon « body »."""
+    if rules.post_max_chars:
+        return len(assembled_post(texts)), rules.post_max_chars, "post"
+    return len(getattr(texts, "body", "") or ""), rules.body_max_chars, "body"
+
+
 def length_violations(texts: Any, rules: PlatformRules) -> list[LengthViolation]:
     """Champs de `texts` (objet avec hook, body, email_subject…) qui dépassent leur limite."""
     violations = []
@@ -75,4 +98,10 @@ def length_violations(texts: Any, rules: PlatformRules) -> list[LengthViolation]
         value = getattr(texts, field, None) or ""
         if len(value) > limit:
             violations.append(LengthViolation(field=field, length=len(value), limit=limit))
+    if rules.post_max_chars:
+        length = len(assembled_post(texts))
+        if length > rules.post_max_chars:
+            violations.append(
+                LengthViolation(field="post", length=length, limit=rules.post_max_chars)
+            )
     return violations

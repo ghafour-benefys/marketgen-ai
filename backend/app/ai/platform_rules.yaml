@@ -6,6 +6,10 @@
 #   body_target_chars         longueur visée pour le corps
 #   body_max_chars            longueur à ne pas dépasser (sinon : une demande de raccourcissement)
 #   emojis / hashtags         fourchette attendue (min, max)
+#   keywords                  mots-clés de recherche (Pinterest), fourchette (min, max)
+#   pin_title_max_chars       titre d'épingle (Pinterest)
+#   post_max_chars            longueur de la publication entière : accroche, corps, appel à
+#                             l'action et hashtags réunis (X)
 
 instagram:
   label: Instagram
@@ -13,7 +17,7 @@ instagram:
   body_target_chars: 600
   body_max_chars: 2200
   emojis: { min: 2, max: 6 }
-  hashtags: { min: 8, max: 15 }
+  hashtags: { min: 15, max: 20 }
   cta_required: true
   structure: >-
     Légende dont l'accroche tient dans les 125 premiers caractères (seule partie visible
@@ -54,7 +58,7 @@ tiktok:
   body_target_chars: 150
   body_max_chars: 2200
   emojis: { min: 1, max: 4 }
-  hashtags: { min: 3, max: 6 }
+  hashtags: { min: 3, max: 5 }
   cta_required: true
   script_scenes: { min: 3, max: 6 }
   structure: >-
@@ -62,6 +66,39 @@ tiktok:
     en scènes (video_script : une entrée par scène, avec ce qu'on voit et ce qu'on dit),
     et une légende courte (body) pour accompagner la vidéo.
   tone: Spontané, rythmé, à la première personne ; langage parlé.
+
+pinterest:
+  label: Pinterest
+  hook_max_chars: 100
+  body_target_chars: 300
+  body_max_chars: 500
+  emojis: { min: 0, max: 2 }
+  hashtags: { min: 0, max: 0 }
+  keywords: { min: 5, max: 10 }
+  pin_title_max_chars: 100
+  cta_required: true
+  structure: >-
+    Une épingle pensée pour la recherche : un titre d'épingle (pin_title) descriptif qui
+    contient le mot-clé principal, une phrase courte à superposer à l'image (hook), une
+    description SEO (body) en phrases naturelles qui reprend les mots-clés sans les empiler,
+    et des mots-clés de recherche (keywords : expressions de 1 à 3 mots que le public tape
+    dans Pinterest). Aucun hashtag.
+  tone: Inspirant, concret et utile ; on aide à trouver une idée, pas à suivre une actualité.
+
+x:
+  label: X
+  hook_max_chars: 100
+  body_target_chars: 120
+  body_max_chars: 200
+  post_max_chars: 280
+  emojis: { min: 0, max: 2 }
+  hashtags: { min: 1, max: 2 }
+  cta_required: true
+  structure: >-
+    Un message très court : une première ligne percutante (hook), une ou deux phrases
+    (body), un appel à l'action de quelques mots. L'ensemble accroche + corps + appel à
+    l'action + hashtags tient dans 280 caractères.
+  tone: Direct, vif et conversationnel ; une seule idée par message.
 
 email:
   label: E-mail

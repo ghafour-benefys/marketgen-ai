@@ -449,3 +449,118 @@ async def test_another_user_cannot_reach_briefs_or_contents(
 async def test_generation_endpoints_require_authentication(client: AsyncClient, path: str):
     response = await client.post(f"{API}/{path.format(id='00000000-0000-0000-0000-000000000000')}")
     assert response.status_code == 401
+
+
+# --------------------------------------------------------------------------- #
+# Pinterest, X, ton et compteur de caractères
+# --------------------------------------------------------------------------- #
+async def test_pinterest_has_a_pin_title_an_seo_description_and_keywords(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    brief = await _create_brief(client, alice, cosmetics, platforms=["pinterest"])
+    contents = await _generate(client, alice, brief)
+
+    rules = get_rules("pinterest")
+    assert len(contents) == 3
+    for content in contents:
+        version = content["version"]
+        assert 0 < len(version["pin_title"]) <= rules.pin_title_max_chars
+        assert rules.keywords.min <= len(version["keywords"]) <= rules.keywords.max
+        assert version["hashtags"] == []
+        assert version["char_scope"] == "body"
+        assert version["char_count"] == len(version["body"])
+        assert version["char_limit"] == rules.body_max_chars
+    system = fake_llm.calls[0]["messages"][0]["content"]
+    assert "pin_title" in system and "keywords" in system
+
+
+async def test_pinterest_without_a_pin_title_is_repaired(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    fake_llm.queue(_batch("pinterest"))  # ni pin_title ni keywords : réponse refusée
+    brief = await _create_brief(client, alice, cosmetics, platforms=["pinterest"])
+
+    contents = await _generate(client, alice, brief)
+
+    assert len(fake_llm.calls) == 2
+    assert "pin_title" in fake_llm.calls[1]["messages"][-1]["content"]
+    assert all(content["version"]["pin_title"] for content in contents)
+
+
+async def test_keywords_keep_their_spaces_and_can_be_edited(
+    client: AsyncClient, alice: dict, cosmetics: dict
+):
+    brief = await _create_brief(client, alice, cosmetics, platforms=["pinterest"])
+    content = (await _generate(client, alice, brief))[0]
+
+    response = await client.patch(
+        f"{API}/contents/{content['id']}",
+        json={"pin_title": "Routine argan", "keywords": ["#soin visage", "Soin Visage", " argan "]},
+        headers=alice,
+    )
+
+    assert response.status_code == 200, response.text
+    version = response.json()["version"]
+    assert version["pin_title"] == "Routine argan"
+    assert version["keywords"] == ["soin visage", "argan"]
+
+
+async def test_x_counts_the_whole_post_against_280_characters(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    brief = await _create_brief(client, alice, cosmetics, platforms=["x"])
+    contents = await _generate(client, alice, brief)
+
+    assert len(fake_llm.calls) == 1  # rien à raccourcir
+    for content in contents:
+        version = content["version"]
+        assert version["char_scope"] == "post"
+        assert version["char_limit"] == 280
+        assert 0 < version["char_count"] <= 280
+        assert 1 <= len(version["hashtags"]) <= 2
+        assert version["warnings"] == []
+
+
+async def test_x_post_over_280_characters_is_shortened(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    # Chaque champ respecte sa limite, mais l'ensemble dépasse 280 caractères.
+    fake_llm.queue(_batch("x", hook="h" * 95, body="b" * 195, hashtags=["argan"]))
+    brief = await _create_brief(client, alice, cosmetics, platforms=["x"])
+
+    contents = await _generate(client, alice, brief)
+
+    assert len(fake_llm.calls) == 2
+    assert "la publication entière" in fake_llm.calls[1]["messages"][1]["content"]
+    assert all(content["version"]["char_count"] <= 280 for content in contents)
+
+
+async def test_brief_tone_is_validated_and_sent_to_the_model(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    url = f"{API}/brands/{cosmetics['id']}/briefs"
+    valid = {"objective": "conversion", "platforms": ["instagram"], "language": "fr"}
+    refused = await client.post(url, json={**valid, "tone": "agressif"}, headers=alice)
+    assert refused.status_code == 422
+
+    brief = await _create_brief(client, alice, cosmetics, tone="fun")
+    assert brief["tone"] == "fun"
+    await _generate(client, alice, brief)
+    assert "Ton demandé pour cette génération : fun" in fake_llm.calls[-1]["messages"][0]["content"]
+
+    without = await _create_brief(client, alice, cosmetics)
+    assert without["tone"] is None
+    await _generate(client, alice, without)
+    assert "Ton demandé pour cette génération" not in fake_llm.calls[-1]["messages"][0]["content"]
+
+
+async def test_instagram_gets_fifteen_to_twenty_hashtags(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    fake_llm.queue(_batch("instagram", hashtags=[f"tag{index}" for index in range(30)]))
+    brief = await _create_brief(client, alice, cosmetics)
+
+    contents = await _generate(client, alice, brief)
+
+    assert all(len(content["version"]["hashtags"]) == 20 for content in contents)  # plafonné
+    assert "entre 15 et 20" in fake_llm.calls[0]["messages"][0]["content"]

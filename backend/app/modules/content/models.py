@@ -23,6 +23,8 @@ class Brief(Base):
     platforms: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
     language: Mapped[str] = mapped_column(String(10))
     content_type: Mapped[str] = mapped_column(String(50))
+    # Ton choisi pour cette génération ; NULL : ton de la marque.
+    tone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     extra_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
@@ -56,7 +58,7 @@ class ContentVersion(Base):
     cta: Mapped[str | None] = mapped_column(String(255), nullable=True)
     hashtags: Mapped[list[Any]] = mapped_column(JSONB, default=list, server_default="[]")
     keywords: Mapped[list[Any]] = mapped_column(JSONB, default=list, server_default="[]")
-    # Champs propres à une plateforme : email_subject, email_preview, video_script.
+    # Champs propres à une plateforme : email_subject, email_preview, video_script, pin_title.
     extras: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     source: Mapped[str] = mapped_column(String(30))  # "generated" | "manual"
     llm_call_id: Mapped[uuid.UUID | None] = fk("llm_calls.id", ondelete="SET NULL", nullable=True)

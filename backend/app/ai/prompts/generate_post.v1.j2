@@ -20,6 +20,10 @@ réellement différentes par leur angle, pas des reformulations :
 Type de contenu demandé : {{ content_type }} — {{ content_type_guide }}
 Objectif marketing : {{ objective_label }}. Chaque variante sert cet objectif, et son
 appel à l'action en découle.
+{% if tone_guide is defined and tone_guide %}
+Ton demandé pour cette génération : {{ tone_guide }} Il s'applique aux trois variantes
+et prime sur le ton habituel de la marque ; le vocabulaire de la marque reste respecté.
+{% endif %}
 
 {% include "_generation_rules.j2" %}
 

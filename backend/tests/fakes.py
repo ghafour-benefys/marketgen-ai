@@ -103,9 +103,17 @@ def _fake_variant(platform: str, variant_type: str, language: str) -> dict[str, 
     if platform == "email":
         variant["email_subject"] = f"{prefix} — {sample['cta']}"[:60]
         variant["email_preview"] = sample["hook"][:100]
+    elif platform == "pinterest":
+        variant["pin_title"] = f"{prefix} — {sample['cta']}"[:100]
+        variant["keywords"] = [f"mot clé {index}" for index in range(1, 7)]
     else:
-        count = {"instagram": 9, "facebook": 2, "linkedin": 4, "tiktok": 4}.get(platform, 3)
+        count = {"instagram": 16, "facebook": 2, "linkedin": 4, "tiktok": 4, "x": 2}.get(
+            platform, 3
+        )
         variant["hashtags"] = [f"demo{index}" for index in range(1, count + 1)]
+    if platform == "x":  # la publication entière doit tenir dans 280 caractères
+        variant["hook"] = variant["hook"][:60]
+        variant["body"] = sample["body"][:120]
     if platform == "tiktok":
         variant["video_script"] = [f"{index}. {sample['scene']}" for index in range(1, 4)]
     return variant

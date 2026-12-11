@@ -60,9 +60,26 @@ def split_words(text: str) -> list[str]:
 PLATFORMS: dict[str, tuple[str, str]] = {
     "instagram": ("Instagram", "instagram"),
     "facebook": ("Facebook", "facebook"),
-    "linkedin": ("LinkedIn", "linkedin"),
+    "pinterest": ("Pinterest", "pinterest"),
     "tiktok": ("TikTok", "tiktok"),
+    "linkedin": ("LinkedIn", "linkedin"),
+    "x": ("X", "twitter-x"),
     "email": ("E-mail", "envelope"),
+}
+
+# Ton d'une génération : valeur -> libellé.
+BRIEF_TONES: dict[str, str] = {
+    "professionnel": "Professionnel",
+    "amical": "Amical",
+    "fun": "Fun",
+    "vendeur": "Vendeur",
+}
+# Ton proposé par défaut dans le Studio, d'après le ton de la marque.
+BRAND_TONE_TO_BRIEF_TONE = {
+    "professionnel": "professionnel",
+    "emotionnel": "amical",
+    "humoristique": "fun",
+    "commercial": "vendeur",
 }
 
 # valeur -> (libellé, couleur de badge)

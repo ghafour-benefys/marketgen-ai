@@ -6,7 +6,9 @@ import api_client as api
 from ui import components as ui
 from ui import shell
 from ui.constants import (
+    BRAND_TONE_TO_BRIEF_TONE,
     BRIEF_OBJECTIVES,
+    BRIEF_TONES,
     CONTENT_TYPES,
     LANGUAGES,
     PLATFORMS,
@@ -72,7 +74,15 @@ with form_column, st.container(key="studio_form"):
         platforms = st.multiselect(
             "Plateformes", list(PLATFORMS), default=["instagram"], format_func=platform_label
         )
-        language = st.selectbox("Langue", languages, format_func=LANGUAGES.get)
+        tone_column, language_column = st.columns(2)
+        tones = list(BRIEF_TONES)
+        tone = tone_column.selectbox(
+            "Ton",
+            tones,
+            index=tones.index(BRAND_TONE_TO_BRIEF_TONE.get(brand["tone"], "professionnel")),
+            format_func=BRIEF_TONES.get,
+        )
+        language = language_column.selectbox("Langue", languages, format_func=LANGUAGES.get)
         instructions = st.text_area(
             "Instructions (facultatif)",
             height=110,
@@ -104,6 +114,7 @@ with results_column:
                     "content_type": content_type,
                     "platforms": platforms,
                     "language": language,
+                    "tone": tone,
                     "extra_instructions": instructions,
                 },
             )

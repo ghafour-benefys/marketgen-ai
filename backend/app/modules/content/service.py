@@ -11,7 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.errors import AIOutputError
 from app.ai.gateway import AIGateway, run_with_timeout
-from app.ai.rules import LengthViolation, PlatformRules, get_rules, length_violations
+from app.ai.rules import (
+    LengthViolation,
+    PlatformRules,
+    char_count,
+    get_rules,
+    length_violations,
+)
 from app.core.enums import CalendarStatus
 from app.core.planned_models import CalendarEntry
 from app.modules.brands import service as brands_service
@@ -52,6 +58,12 @@ CONTENT_TYPE_GUIDES = {
     "promo_email": "un e-mail promotionnel centré sur une offre ou une nouveauté.",
     "linkedin_post": "une publication LinkedIn à valeur professionnelle.",
     "cta": "un appel à l'action : l'accroche et le corps restent très courts, le cta est central.",
+}
+TONE_GUIDES = {
+    "professionnel": "professionnel — crédible, précis et posé ; vouvoiement, pas de familiarité.",
+    "amical": "amical — chaleureux et proche, comme un conseil donné à une connaissance.",
+    "fun": "fun — léger, complice et enjoué ; de l'humour sans se moquer du lecteur.",
+    "vendeur": "vendeur — orienté offre : bénéfice immédiat, urgence mesurée, incitation nette.",
 }
 VARIANT_GUIDES = {
     "emotional": "angle émotionnel — une situation vécue, un ressenti, une histoire courte.",
@@ -150,6 +162,7 @@ def build_context(
     content_type: str,
     language: str,
     instructions: str | None,
+    tone: str | None = None,
 ) -> dict[str, Any]:
     """Contexte commun à toutes les plateformes d'un brief."""
     return {
@@ -163,6 +176,7 @@ def build_context(
         "language": language,
         "language_instruction": LANGUAGE_INSTRUCTIONS[language],
         "instructions": instructions,
+        "tone_guide": TONE_GUIDES[tone] if tone else None,
         "variant_guides": VARIANT_GUIDES,
     }
 
@@ -170,10 +184,15 @@ def build_context(
 def _normalize(
     variants: list[GeneratedVariant], platform: str, rules: PlatformRules, order: list[str]
 ) -> list[GeneratedVariant]:
-    """Plateforme imposée, hashtags plafonnés, variantes dans l'ordre demandé."""
+    """Plateforme imposée, hashtags et mots-clés plafonnés, variantes dans l'ordre demandé."""
+    max_keywords = rules.keywords.max if rules.keywords else 0
     normalized = [
         variant.model_copy(
-            update={"platform": platform, "hashtags": variant.hashtags[: rules.hashtags.max]}
+            update={
+                "platform": platform,
+                "hashtags": variant.hashtags[: rules.hashtags.max],
+                "keywords": variant.keywords[:max_keywords],
+            }
         )
         for variant in variants
     ]
@@ -263,10 +282,14 @@ def _version_read(version: ContentVersion, platform: str) -> VersionRead:
         email_subject=extras.get("email_subject"),
         email_preview=extras.get("email_preview"),
         video_script=extras.get("video_script"),
+        pin_title=extras.get("pin_title"),
+        keywords=list(version.keywords or []),
         source=version.source,
         created_at=version.created_at,
     )
-    read.warnings = [problem.describe() for problem in length_violations(read, get_rules(platform))]
+    rules = get_rules(platform)
+    read.warnings = [problem.describe() for problem in length_violations(read, rules)]
+    read.char_count, read.char_limit, read.char_scope = char_count(read, rules)
     return read
 
 
@@ -346,12 +369,14 @@ def _variant_fields(variant: GeneratedVariant | VersionRead) -> dict[str, Any]:
         "email_subject": variant.email_subject,
         "email_preview": variant.email_preview,
         "video_script": variant.video_script,
+        "pin_title": variant.pin_title,
     }
     return {
         "hook": variant.hook,
         "body": variant.body,
         "cta": variant.cta,
         "hashtags": list(variant.hashtags),
+        "keywords": list(variant.keywords),
         "extras": {key: value for key, value in extras.items() if value},
     }
 
@@ -402,6 +427,7 @@ async def _generation_context(db: AsyncSession, brief: Brief, brand) -> dict[str
         content_type=brief.content_type,
         language=brief.language,
         instructions=brief.extra_instructions,
+        tone=brief.tone,
     )
 
 
@@ -479,7 +505,7 @@ async def update_content(
 ) -> ContentRead:
     """Édition manuelle : crée une nouvelle version (source « manual »)."""
     current = await db.get(ContentVersion, content.current_version_id)
-    optional = {"email_subject", "email_preview", "video_script"}
+    optional = {"email_subject", "email_preview", "video_script", "pin_title"}
     changes = {
         name: value
         for name, value in payload.model_dump(exclude_unset=True).items()

@@ -118,7 +118,8 @@ signalé (`warnings`) plutôt que tronqué.
   de plateformes, le délai peut être atteint (HTTP 504, rien n'est enregistré) :
   réduisez le nombre de plateformes, choisissez un modèle plus rapide via `GEMINI_MODEL`,
   ou augmentez `LLM_TIMEOUT_SECONDS`.
-- **Migration 0002.** `content_versions` gagne `hook` et `extras` (objet et aperçu de
+- **Migrations.** 0003 ajoute `briefs.tone` (ton choisi pour une génération). 0002 :
+  `content_versions` gagne `hook` et `extras` (objet et aperçu de
   l'e-mail, scènes TikTok), absents du schéma initial.
 
 ### Évaluer la génération
@@ -235,5 +236,5 @@ Le système de design tient dans `streamlit_app/ui/` :
   `st.session_state["ui_lang"] = "ar"` la bascule en RTL.
 - **Session** : les jetons vivent dans `st.session_state`. Recharger l'onglet du navigateur
   (F5) déconnecte donc l'utilisateur ; la persistance par cookie est à prévoir.
-- Calendrier et Performances figurent dans la navigation mais n'ont pas encore de page :
-  un message l'indique au clic.
+- Le calendrier éditorial et les performances ne sont pas développés : ils n'apparaissent
+  ni dans la navigation ni sur l'accueil.

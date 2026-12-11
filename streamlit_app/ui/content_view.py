@@ -34,8 +34,14 @@ def _direction(language: str) -> str:
 
 
 def text_html(version: dict[str, Any], language: str) -> str:
-    """Accroche en gras, corps, CTA, hashtags ; objet et aperçu (e-mail) ; scènes (TikTok)."""
+    """Accroche en gras, corps, CTA, hashtags ; objet et aperçu (e-mail) ; scènes (TikTok) ;
+    titre d'épingle et mots-clés (Pinterest)."""
     parts = []
+    if version.get("pin_title"):
+        parts.append(
+            '<div class="mg-variant-field"><span>Titre d\'épingle</span>'
+            f"{escape(version['pin_title'])}</div>"
+        )
     if version.get("email_subject"):
         parts.append(
             '<div class="mg-variant-field"><span>Objet</span>'
@@ -57,7 +63,26 @@ def text_html(version: dict[str, Any], language: str) -> str:
         )
     if version.get("hashtags"):
         parts.append(ui.badges([f"#{tag}" for tag in version["hashtags"]], "gris"))
+    if version.get("keywords"):
+        parts.append(
+            '<div class="mg-variant-field"><span>Mots-clés</span></div>'
+            + ui.badges(version["keywords"], "gris")
+        )
     return f"<div {_direction(language)}>{''.join(parts)}</div>"
+
+
+def counter_html(version: dict[str, Any]) -> str:
+    """Compteur de caractères : longueur et limite du réseau, calculées par l'API."""
+    limit = version.get("char_limit") or 0
+    if not limit:
+        return ""
+    count = version.get("char_count", 0)
+    what = "publication entière" if version.get("char_scope") == "post" else "corps du texte"
+    state = " over" if count > limit else ""
+    return (
+        f'<div class="mg-variant-counter{state}">{ui.icon("type")}'
+        f"<span>{count:,} / {limit:,} caractères ({what})</span></div>"
+    ).replace(",", "\u202f")
 
 
 def plain_text(content: dict[str, Any]) -> str:
@@ -68,6 +93,8 @@ def plain_text(content: dict[str, Any]) -> str:
         lines.append(f"Objet : {version['email_subject']}")
     if version.get("email_preview"):
         lines.append(f"Aperçu : {version['email_preview']}")
+    if version.get("pin_title"):
+        lines.append(f"Titre : {version['pin_title']}")
     if lines:
         lines.append("")
     lines += [version["hook"], ""]
@@ -78,6 +105,8 @@ def plain_text(content: dict[str, Any]) -> str:
         lines += ["", version["cta"]]
     if version.get("hashtags"):
         lines += ["", " ".join(f"#{tag}" for tag in version["hashtags"])]
+    if version.get("keywords"):
+        lines += ["", "Mots-clés : " + ", ".join(version["keywords"])]
     return "\n".join(lines)
 
 
@@ -98,6 +127,10 @@ def _edit_form(content: dict[str, Any]) -> dict[str, Any] | None:
             payload["email_preview"] = st.text_input(
                 "Texte d'aperçu", value=version.get("email_preview") or ""
             )
+        if content["platform"] == "pinterest":
+            payload["pin_title"] = st.text_input(
+                "Titre d'épingle", value=version.get("pin_title") or "", max_chars=100
+            )
         payload["hook"] = st.text_input("Accroche", value=version["hook"])
         if content["platform"] == "tiktok":
             scenes = st.text_area(
@@ -109,7 +142,14 @@ def _edit_form(content: dict[str, Any]) -> dict[str, Any] | None:
             payload["video_script"] = [line.strip() for line in scenes.splitlines() if line.strip()]
         payload["body"] = st.text_area("Corps", value=version["body"], height=200)
         payload["cta"] = st.text_input("Appel à l'action", value=version.get("cta") or "")
-        if content["platform"] != "email":
+        if content["platform"] == "pinterest":
+            keywords = st.text_input(
+                "Mots-clés",
+                value=", ".join(version.get("keywords") or []),
+                help="Séparés par des virgules.",
+            )
+            payload["keywords"] = split_words(keywords)
+        elif content["platform"] != "email":
             hashtags = st.text_input(
                 "Hashtags",
                 value=", ".join(version.get("hashtags") or []),
@@ -187,6 +227,7 @@ def variant_card(
                     <span class="mg-variant-date">{_date(version["created_at"])}</span>
                 </div>
                 {text_html(version, content["language"])}
+                {counter_html(version)}
                 {warnings}
             </div>
             """

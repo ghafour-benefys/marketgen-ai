@@ -173,7 +173,7 @@ def test_generation_prompt_carries_platform_rules_and_language():
     system, user = messages[0]["content"], messages[1]["content"]
 
     assert "125 caractères maximum" in system
-    assert "entre 8 et 15" in system
+    assert "entre 15 et 20" in system
     assert "darija marocaine" in system
     assert "augmenter les conversions" in system
     assert "Une marque douce et sincère." in user  # le Brand Brief fait partie du contexte
@@ -183,15 +183,19 @@ def test_generation_prompt_carries_platform_rules_and_language():
 # --------------------------------------------------------------------------- #
 # Règles de plateforme
 # --------------------------------------------------------------------------- #
-def test_platform_rules_cover_the_five_platforms():
+def test_platform_rules_cover_every_platform():
     rules = load_platform_rules()
 
-    assert set(rules) == {"instagram", "facebook", "linkedin", "tiktok", "email"}
+    assert set(rules) == {"instagram", "facebook", "pinterest", "tiktok", "linkedin", "x", "email"}
     assert rules["instagram"].hook_max_chars == 125
-    assert (rules["instagram"].hashtags.min, rules["instagram"].hashtags.max) == (8, 15)
+    assert (rules["instagram"].hashtags.min, rules["instagram"].hashtags.max) == (15, 20)
     assert (rules["facebook"].hashtags.min, rules["facebook"].hashtags.max) == (1, 3)
     assert (rules["linkedin"].hashtags.min, rules["linkedin"].hashtags.max) == (3, 5)
-    assert (rules["tiktok"].hashtags.min, rules["tiktok"].hashtags.max) == (3, 6)
+    assert (rules["tiktok"].hashtags.min, rules["tiktok"].hashtags.max) == (3, 5)
+    assert rules["x"].post_max_chars == 280
+    assert rules["pinterest"].pin_title_max_chars == 100
+    assert (rules["pinterest"].keywords.min, rules["pinterest"].keywords.max) == (5, 10)
+    assert rules["pinterest"].hashtags.max == 0
     assert rules["email"].email_subject_max_chars == 60
     assert rules["email"].hashtags.max == 0
 

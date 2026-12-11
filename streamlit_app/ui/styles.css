@@ -1089,3 +1089,11 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
 /* Bloc à copier. */
 [data-testid="stCode"] { border-radius: 12px; border: 1px solid var(--mg-border); }
 [data-testid="stCode"] pre { background: var(--mg-bg); font-size: 13px; }
+
+/* Compteur de caractères d'une variante, avec la limite du réseau. */
+.mg-variant-counter {
+    display: flex; align-items: center; gap: 6px;
+    margin-top: 12px; font-size: 12px; font-weight: 500; color: #64748B;
+    font-variant-numeric: tabular-nums;
+}
+.mg-variant-counter.over { color: #DC2626; }
