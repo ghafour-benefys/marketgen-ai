@@ -23,9 +23,11 @@ Plateforme SaaS qui génère, analyse et optimise du contenu marketing avec l'IA
 | --- | --- | --- |
 | ![Studio en darija](docs/screenshots/studio-darija.png) | ![Étape 3 de l'assistant](docs/screenshots/assistant-ton.png) | ![Connexion sur mobile](docs/screenshots/mobile-connexion.png) |
 
-> Ces captures datent d'avant le passage à Gemini : les textes du Studio et du Brand Brief
-> y sont des exemples de démonstration, et le menu affiche encore deux entrées retirées
-> depuis. Elles restent à refaire avec de vraies réponses Gemini.
+> Captures prises le 11 décembre 2026 dans l'application réelle (Chrome, compte de
+> démonstration). Les textes sont de vraies réponses des modèles : Brand Brief et Studio
+> en français par Gemini (`gemini-3.8-flash`, le modèle de repli), Studio en darija par
+> Groq (`openai/gpt-oss-120b`). Le modèle principal `gemini-4-hydrogen` avait épuisé son
+> quota gratuit du jour (20 requêtes) : la chaîne de secours a pris le relais.
 
 ## Démarrage
 
@@ -51,7 +53,9 @@ docker compose exec api alembic upgrade head
 | API | non publiée : jointe uniquement par l'interface, sur le réseau Docker (`http://api:8000`). Documentation `/docs` fermée sauf `ENABLE_DOCS=true` |
 | PostgreSQL 16 | interne au réseau Docker (`db:5432`) |
 
-Parcours type : créer un compte, créer une marque avec l'assistant, cliquer sur
+Parcours type : créer un compte, saisir le code reçu par e-mail (sans SMTP, en
+développement, il est écrit dans les logs : `docker compose logs api | grep -A4 "E-mail non
+envoyé"`), créer une marque avec l'assistant, cliquer sur
 **Analyser mon profil** (page Marques), puis saisir un brief dans le **Studio** ; les
 contenus générés se retrouvent dans la **Bibliothèque**.
 
@@ -63,24 +67,82 @@ contenus générés se retrouvent dans la **Bibliothèque**.
 | `DATABASE_URL` | Connexion du backend (`postgresql+asyncpg://…`), cohérente avec les trois valeurs ci-dessus |
 | `JWT_SECRET` | Clé de signature des jetons. Générez-la : `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `GEMINI_API_KEY` | Clé de l'API Google Gemini, obligatoire. À créer sur [Google AI Studio](https://aistudio.google.com/apikey). Lue uniquement par le service `api` |
-| `GEMINI_MODEL` | Modèle utilisé, `gemini-4-hydrogen` par défaut (modèle généraliste recommandé par Google) |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Modèle principal (`gemini-4-hydrogen`) et modèle de repli (`gemini-3.8-flash`) |
+| `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL` | Fournisseur de secours Groq (API compatible OpenAI). Clé vide = ignoré |
+| `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL` | Fournisseur de secours OpenRouter (modèle « :free » à choisir). Clé ou modèle vide = ignoré |
 | `AI_DAILY_CALL_LIMIT` | Appels au modèle autorisés par utilisateur sur 24 h glissantes (`100` ; `0` = illimité) |
-| `GEMINI_THINKING_LEVEL`, `LLM_TIMEOUT_SECONDS` | Facultatifs : profondeur de réflexion (`low`) et délai d'une génération (`60`) |
+| `AI_DAILY_BUDGET_USD` | Plafond global : coût estimé de tous les appels sur 24 h (`2` ; `0` = illimité) |
+| `GEMINI_THINKING_LEVEL`, `LLM_ATTEMPT_TIMEOUT_SECONDS`, `LLM_TIMEOUT_SECONDS` | Facultatifs : profondeur de réflexion (`low`), délai d'un essai chez un fournisseur (`40`), délai total d'une génération (`120`) |
+| `ENVIRONMENT` | `development` ou `production` (envoi d'e-mails exigé, `JWT_SECRET` fort exigé) |
+| `EMAIL_VERIFICATION_REQUIRED`, `SIGNUP_LIMIT_PER_IP` | Vérification de l'adresse e-mail (`true`) ; comptes créés par adresse IP sur 24 h (`3`) |
+| `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_MINUTES` | Échecs de connexion tolérés (`5`) sur la fenêtre (`15` minutes) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Envoi des codes par e-mail. Sans `SMTP_HOST`, en développement, le message est écrit dans les logs |
+| `ENABLE_DOCS` | `true` pour ouvrir `/docs` (développement uniquement) |
+| `SESSION_COOKIE_DAYS` | Durée de la session sur un navigateur (`7` jours) |
+| `LEGAL_*` | Identité de l'éditeur et de l'hébergeur affichée dans les pages légales (voir `.env.example`) |
+| `STREAMLIT_BIND`, `STREAMLIT_PORT`, `BACKUP_TIME`, `BACKUP_RETENTION_DAYS`, `BACKUP_DIR` | Production uniquement (voir « Production ») |
 | `API_URL` | Adresse du backend vue par Streamlit (`http://api:8000` dans Docker) |
 
 Aucun secret n'est écrit dans le code ; `.env` est ignoré par Git. Après avoir modifié
 `.env`, relancez `docker compose up -d` pour que le service `api` relise la configuration.
 
+## Comptes et sécurité
+
+- **Vérification de l'adresse e-mail.** L'inscription envoie un code à 6 chiffres (30 minutes,
+  5 essais, 5 codes par jour, seule l'empreinte est stockée). Tant que l'adresse n'est pas
+  vérifiée, les routes qui appellent le modèle répondent 403.
+- **Limite d'inscriptions** par adresse IP (`SIGNUP_LIMIT_PER_IP` sur 24 h) et **limite de
+  tentatives de connexion** : après 5 échecs en 15 minutes pour un couple (e-mail, IP), la
+  connexion est refusée (429), même avec le bon mot de passe. L'adresse IP du visiteur est
+  transmise à l'API par Streamlit (`X-Forwarded-For`).
+- **Plafond de dépense.** `AI_DAILY_BUDGET_USD` borne le coût estimé de tous les appels sur
+  24 h ; `AI_DAILY_CALL_LIMIT` borne chaque utilisateur.
+- **Mot de passe oublié.** Code par e-mail, réponse identique que le compte existe ou non ;
+  le changement ferme les sessions ouvertes avant.
+- **Session.** Un cookie `mg_session` (jeton de rafraîchissement, `SameSite=Strict`, `Secure`
+  en HTTPS) garde la session après un rechargement de la page ; la déconnexion l'efface.
+- **API non publiée.** Seule l'interface est exposée ; `/docs` et `/openapi.json` sont fermés.
+- **Pages légales.** Mentions légales, politique de confidentialité, CGU et contact sont
+  accessibles sans connexion ; l'identité de l'éditeur vient des variables `LEGAL_*`.
+
+## Production
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+```
+
+`docker-compose.prod.yml` diffère du fichier de développement : le code est dans les images
+(aucun dossier monté, pas de `--reload`), `ENVIRONMENT=production`, et seule l'interface est
+publiée, sur `127.0.0.1:8501` par défaut. **Le HTTPS est assuré par le proxy de l'hébergeur**
+(ou Caddy / nginx sur le serveur), qui relaie vers ce port, WebSocket compris.
+
+Le service `backup` (`ops/backup/`) fait un `pg_dump` chaque jour à `BACKUP_TIME` (UTC) dans
+`BACKUP_DIR`, garde `BACKUP_RETENTION_DAYS` jours, puis **restaure la sauvegarde dans une base
+temporaire** pour vérifier qu'elle est utilisable. À la main :
+
+```bash
+docker compose -f docker-compose.prod.yml exec backup backup.sh         # sauvegarder
+docker compose -f docker-compose.prod.yml exec backup restore_test.sh   # tester la restauration
+docker compose -f docker-compose.prod.yml logs backup                   # dernier résultat
+```
+
+Les sauvegardes restent sur le serveur : recopiez `BACKUP_DIR` vers un autre stockage.
+
 ## Couche IA
 
 Tout passe par `backend/app/ai/` :
 
-- `providers.py` — interface `LLMProvider.complete(messages, temperature, max_tokens)`
-  qui renvoie `LLMResult(text, prompt_tokens, completion_tokens, model)`.
-  `GeminiProvider` appelle l'API Gemini avec le SDK officiel `google-genai` et demande
-  une sortie JSON conforme au schéma attendu. C'est le seul fournisseur de l'application.
-- `quota.py` — limite d'usage par utilisateur (`AI_DAILY_CALL_LIMIT`), calculée sur le
-  journal `llm_calls` ; au-delà, les routes IA répondent 429 avec un message clair.
+- `providers.py` — interface `LLMProvider.complete(messages, temperature, max_tokens,
+  json_schema)` qui renvoie `LLMResult(text, prompt_tokens, completion_tokens, model,
+  provider)`. `GeminiProvider` appelle l'API Gemini avec le SDK officiel `google-genai` ;
+  `GenericOpenAIProvider` appelle tout service compatible OpenAI (Groq, OpenRouter).
+  `ProviderChain` les essaie dans l'ordre **Gemini principal → Gemini de repli → Groq →
+  OpenRouter** : elle passe au suivant sur un 429, un 503 ou un délai dépassé, et met de côté
+  pendant deux minutes un fournisseur qui vient d'échouer. Le fournisseur et le modèle qui
+  ont répondu sont journalisés dans `llm_calls`.
+- `quota.py` — garde-fous vérifiés avant chaque appel : adresse e-mail vérifiée, plafond
+  global de dépense (`AI_DAILY_BUDGET_USD`), limite par utilisateur (`AI_DAILY_CALL_LIMIT`),
+  calculés sur le journal `llm_calls` ; au-delà, les routes IA répondent 429.
 - `gateway.py` — `AIGateway.run(task, template, context, output_schema, user_id)` :
   1. rend le prompt depuis un gabarit Jinja2 ;
   2. appelle le fournisseur avec la température de la tâche (0,8 création, 0,3 analyse) ;
@@ -98,10 +160,12 @@ Tout passe par `backend/app/ai/` :
   longueurs après génération.
 
 Génération (`POST /briefs/{id}/generate`) : un appel au modèle par plateforme, exécutés
-en parallèle (`asyncio.gather`), le tout borné à 60 s. Chaque appel renvoie 3 variantes
+en parallèle (`asyncio.gather`), le tout borné à 120 s. Chaque appel renvoie 3 variantes
 (`emotional`, `informative`, `promotional`). Si un texte dépasse sa limite, une version
 raccourcie est demandée **une fois** ; un dépassement qui subsiste est conservé et
-signalé (`warnings`) plutôt que tronqué.
+signalé (`warnings`) plutôt que tronqué. De même, un mot qui mélange deux alphabets
+(« بريتuel », fréquent en darija) déclenche **une** régénération de la variante ; s'il
+subsiste, il est signalé.
 
 À savoir :
 
@@ -110,16 +174,18 @@ signalé (`warnings`) plutôt que tronqué.
   règle par `GEMINI_THINKING_LEVEL`.
 - **Erreurs.** Clé absente ou refusée (503), quota Gemini ou limite d'usage dépassés
   (429), Gemini indisponible (503), délai dépassé (504), réponse vide ou bloquée (502) :
-  chaque cas renvoie un message en français affiché tel quel dans l'interface. Une
-  erreur réseau, un 429 ou un 5xx déclenchent un seul nouvel essai automatique.
+  chaque cas renvoie un message en français affiché tel quel dans l'interface. Un 429,
+  un 503 ou un délai dépassé font passer au fournisseur suivant de la chaîne.
+- **Quota gratuit de Gemini.** Le palier gratuit de `gemini-4-hydrogen` est limité à
+  20 requêtes par jour (message de l'API, décembre 2026) : au-delà, la chaîne bascule sur
+  le modèle de repli puis sur Groq. Pour un usage réel, activez la facturation ou placez
+  un modèle au quota plus large dans `GEMINI_MODEL`.
 - **Coût.** `llm_calls.cost` est estimé avec les prix publics de l'offre payante
   (`PRICES_PER_MTOK` dans `providers.py`) ; sur l'offre gratuite, rien n'est facturé.
-- **Délai de 60 s.** Une génération comprend un appel par plateforme, plus
-  éventuellement une réparation et un raccourcissement. Avec un modèle lent ou beaucoup
-  de plateformes, le délai peut être atteint (HTTP 504, rien n'est enregistré) :
-  réduisez le nombre de plateformes, choisissez un modèle plus rapide via `GEMINI_MODEL`,
-  ou augmentez `LLM_TIMEOUT_SECONDS`.
-- **Migrations.** 0003 ajoute `briefs.tone` (ton choisi pour une génération). 0002 :
+- **Délais.** Un essai chez un fournisseur est borné à 40 s, une génération complète à
+  120 s. `llm_calls.latency_ms` inclut le temps perdu sur les fournisseurs en échec.
+- **Migrations.** 0004 : fournisseur dans `llm_calls` ; 0005 : vérification d'e-mail et
+  codes ; 0006 : échecs de connexion ; 0007 : date de changement du mot de passe. 0003 ajoute `briefs.tone` (ton choisi pour une génération). 0002 :
   `content_versions` gagne `hook` et `extras` (objet et aperçu de
   l'e-mail, scènes TikTok), absents du schéma initial.
 
@@ -138,9 +204,9 @@ raccourcissement, la durée du brief le plus lent et le coût estimé. Il fait a
 ## Tests et lint
 
 ```bash
-docker compose exec api pytest          # 56 tests
+docker compose exec api pytest          # 126 tests
 docker compose exec api alembic check   # les modèles et les migrations sont alignés
-ruff check . && ruff format --check .   # depuis la racine (pip install ruff)
+ruff check .                            # depuis la racine (pip install ruff)
 ```
 
 Les tests s'exécutent contre PostgreSQL (types `ARRAY`, `JSONB`, `ENUM`), dans une base
@@ -151,7 +217,9 @@ qui ne fait pas partie de l'application.
 Ils couvrent l'authentification et les marques (phase 1), puis : validation des schémas,
 réparation d'un JSON invalide (une seule tentative), respect des longueurs et
 raccourcissement, journal `llm_calls`, délai dépassé, versions (régénération, édition
-manuelle), filtres de la bibliothèque, isolation entre marques et entre utilisateurs.
+manuelle), filtres de la bibliothèque, isolation entre marques et entre utilisateurs ;
+la chaîne de secours et les fournisseurs compatibles OpenAI ; la vérification d'e-mail, les
+limites d'inscription et de connexion, le plafond de dépense, le mot de passe oublié.
 
 ## Architecture
 
@@ -160,22 +228,24 @@ marketgen-ai/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py
-│   │   ├── core/            config, database, security, enums, db_types, planned_models
-│   │   ├── ai/              providers, gateway, rules, errors, platform_rules.yaml, prompts/
+│   │   ├── core/            config, database, security, mailer, network, enums, planned_models
+│   │   ├── ai/              providers, gateway, quota, rules, errors, platform_rules.yaml, prompts/
 │   │   └── modules/
 │   │       ├── auth/        router, service, schemas, models
 │   │       ├── brands/      marques, audiences, produits, analyse du profil (M1)
 │   │       └── content/     briefs, génération (M2/M3), versions, bibliothèque
-│   ├── alembic/             0001 : les 14 tables · 0002 : hook et extras des versions
+│   ├── alembic/             0001 : les 14 tables · 0002 à 0007 : voir « Migrations »
 │   ├── scripts/             eval_briefs.py
 │   └── tests/
 ├── streamlit_app/
 │   ├── Home.py
-│   ├── pages/               1_Connexion, 2_Marques, 3_Studio, 4_Bibliotheque
-│   ├── ui/                  theme, styles.css, components, content_view, shell, constants
+│   ├── pages/               1_Connexion, 2_Marques, 3_Studio, 4_Bibliotheque, 5_Informations_legales
+│   ├── ui/                  theme, styles.css, components, content_view, shell, legal, constants
 │   ├── assets/logo.svg
 │   └── api_client.py
-├── docker-compose.yml
+├── ops/backup/              sauvegarde quotidienne de PostgreSQL et test de restauration
+├── docker-compose.yml       développement
+├── docker-compose.prod.yml  production
 └── .env.example
 ```
 
@@ -194,6 +264,8 @@ scores, recommandations, visuels, calendrier, métriques) restent dans
 | Méthode | Chemin | |
 | --- | --- | --- |
 | POST | `/auth/register`, `/auth/login`, `/auth/refresh` | Jetons d'accès (15 min) et de rafraîchissement (7 jours) |
+| POST | `/auth/verify-email`, `/auth/resend-verification` | Code à 6 chiffres reçu par e-mail |
+| POST | `/auth/forgot-password`, `/auth/reset-password` | Mot de passe oublié |
 | GET | `/auth/me` | Utilisateur courant |
 | GET, POST | `/brands` | Liste, création (avec audiences initiales facultatives) |
 | GET | `/brands/stats` | Compteurs de l'accueil |
@@ -235,7 +307,7 @@ Le système de design tient dans `streamlit_app/ui/` :
 - **Droite à gauche** : les contenus générés en arabe ou en darija s'affichent de droite
   à gauche (`<div dir="rtl">`). L'interface elle-même reste en français ;
   `st.session_state["ui_lang"] = "ar"` la bascule en RTL.
-- **Session** : les jetons vivent dans `st.session_state`. Recharger l'onglet du navigateur
-  (F5) déconnecte donc l'utilisateur ; la persistance par cookie est à prévoir.
+- **Session** : les jetons vivent dans `st.session_state` ; un cookie `mg_session` permet
+  de rouvrir la session après un rechargement de la page (F5).
 - Le calendrier éditorial et les performances ne sont pas développés : ils n'apparaissent
   ni dans la navigation ni sur l'accueil.

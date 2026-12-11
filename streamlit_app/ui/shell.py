@@ -201,7 +201,7 @@ def _sidebar(current: str, user: dict[str, Any], brands: list[dict[str, Any]]):
             styles=NAV_STYLES,
         )
         _user_card(user)
-        st.page_link(LEGAL_PAGE, label="Mentions légales et confidentialité")
+        st.page_link(LEGAL_PAGE, label="Informations légales")
 
     if selected and selected != current:
         go(selected)
