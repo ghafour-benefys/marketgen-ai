@@ -218,6 +218,8 @@ def setup_page(current: str, title: str | None = None) -> PageContext:
     user = st.session_state.get("user") or call(api.me)
     if not user:
         st.stop()
+    if not api.is_verified():
+        st.switch_page(LOGIN_PAGE)  # l'écran de connexion demande le code reçu par e-mail
 
     brands = call(api.list_brands, default=[])
     active = _sidebar(current, user, brands)

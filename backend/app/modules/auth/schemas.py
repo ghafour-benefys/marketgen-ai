@@ -23,6 +23,10 @@ class UserLogin(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class EmailCodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 
@@ -34,6 +38,7 @@ class UserRead(BaseModel):
     email: EmailStr
     full_name: str
     role: str
+    email_verified: bool
     created_at: datetime
 
 

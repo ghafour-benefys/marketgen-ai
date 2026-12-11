@@ -37,6 +37,16 @@ services:
       LLM_ATTEMPT_TIMEOUT_SECONDS: ${LLM_ATTEMPT_TIMEOUT_SECONDS:-40}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-120}
       AI_DAILY_CALL_LIMIT: ${AI_DAILY_CALL_LIMIT:-100}
+      AI_DAILY_BUDGET_USD: ${AI_DAILY_BUDGET_USD:-2}
+      # Comptes : vérification d'e-mail, limite d'inscriptions par IP, envoi d'e-mails.
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      EMAIL_VERIFICATION_REQUIRED: ${EMAIL_VERIFICATION_REQUIRED:-true}
+      SIGNUP_LIMIT_PER_IP: ${SIGNUP_LIMIT_PER_IP:-3}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       WATCHFILES_FORCE_POLLING: "true"
     # Les migrations sont appliquées au démarrage ; `alembic upgrade head` reste
     # utilisable à la main (voir README).

@@ -38,6 +38,7 @@ MSG_SERVER_ERROR = "Le serveur a rencontré une erreur. Réessayez dans un insta
 
 FIELD_LABELS = {
     "email": "L'adresse e-mail",
+    "code": "Le code",
     "password": "Le mot de passe",
     "full_name": "Le nom complet",
     "name": "Le nom",
@@ -125,6 +126,25 @@ def is_authenticated() -> bool:
     return bool(st.session_state.get("access_token"))
 
 
+def is_verified() -> bool:
+    """Faux tant que l'adresse e-mail du compte connecté n'a pas été confirmée."""
+    return bool((st.session_state.get("user") or {}).get("email_verified", True))
+
+
+def _visitor_headers() -> dict[str, str]:
+    """Adresse IP du navigateur, transmise à l'API (limites d'inscription et de connexion).
+
+    Derrière le proxy de l'hébergeur, la dernière valeur de X-Forwarded-For est celle
+    qu'il a lui-même ajoutée : elle ne peut pas être falsifiée par le visiteur.
+    """
+    try:
+        forwarded = st.context.headers.get("X-Forwarded-For", "")
+        ip = forwarded.split(",")[-1].strip() or (st.context.ip_address or "")
+    except Exception:  # hors session navigateur (tests, scripts)
+        ip = ""
+    return {"X-Forwarded-For": ip} if ip else {}
+
+
 def _store_session(payload: dict[str, Any]) -> None:
     st.session_state["access_token"] = payload["access_token"]
     st.session_state["refresh_token"] = payload["refresh_token"]
@@ -173,9 +193,12 @@ def _request(
     params: dict[str, Any] | None = None,
     auth: bool = True,
     timeout: httpx.Timeout = TIMEOUT,
+    headers: dict[str, str] | None = None,
 ) -> Any:
+    extra_headers = headers or {}
+
     def send() -> httpx.Response:
-        headers = {}
+        headers = dict(extra_headers)
         if auth:
             headers["Authorization"] = f"Bearer {st.session_state.get('access_token', '')}"
         return _send(method, path, json=json, params=params, headers=headers, timeout=timeout)
@@ -206,6 +229,7 @@ def register(email: str, password: str, full_name: str) -> dict[str, Any]:
         "/auth/register",
         json={"email": email, "password": password, "full_name": full_name},
         auth=False,
+        headers=_visitor_headers(),
     )
     _store_session(payload)
     return payload["user"]
@@ -213,10 +237,24 @@ def register(email: str, password: str, full_name: str) -> dict[str, Any]:
 
 def login(email: str, password: str) -> dict[str, Any]:
     payload = _request(
-        "POST", "/auth/login", json={"email": email, "password": password}, auth=False
+        "POST",
+        "/auth/login",
+        json={"email": email, "password": password},
+        auth=False,
+        headers=_visitor_headers(),
     )
     _store_session(payload)
     return payload["user"]
+
+
+def verify_email(code: str) -> dict[str, Any]:
+    user = _request("POST", "/auth/verify-email", json={"code": code})
+    st.session_state["user"] = user
+    return user
+
+
+def resend_verification() -> None:
+    _request("POST", "/auth/resend-verification")
 
 
 def me() -> dict[str, Any]:

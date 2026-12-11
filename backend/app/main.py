@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from app.ai.errors import AIError
 from app.core.config import get_settings
 from app.core.database import engine
+from app.core.mailer import MailerError
 from app.modules.auth.router import router as auth_router
 from app.modules.brands.router import router as brands_router
 from app.modules.content.router import router as content_router
@@ -36,6 +37,10 @@ def create_app() -> FastAPI:
     async def ai_error_handler(_: Request, error: AIError) -> JSONResponse:
         """Erreurs de la couche IA (fournisseur, délai, sortie invalide) -> message clair."""
         return JSONResponse(status_code=error.status_code, content={"detail": error.message})
+
+    @app.exception_handler(MailerError)
+    async def mailer_error_handler(_: Request, error: MailerError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(error)})
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:

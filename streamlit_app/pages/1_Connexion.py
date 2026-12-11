@@ -1,5 +1,7 @@
 """Connexion / inscription : écran en deux panneaux, sans barre latérale."""
 
+from html import escape
+
 import streamlit as st
 
 import api_client as api
@@ -9,7 +11,7 @@ from ui.theme import apply_theme
 
 apply_theme("Connexion", sidebar=False)
 
-if api.is_authenticated():
+if api.is_authenticated() and api.is_verified():
     st.switch_page("Home.py")
 
 HIGHLIGHTS = [
@@ -100,8 +102,54 @@ def _register_form() -> None:
         except api.ApiError as error:
             api.show_error(error)
             return
-        shell.flash("Votre compte est créé. Bienvenue sur MarketGen AI !")
-        st.switch_page("Home.py")
+        if api.is_verified():
+            shell.flash("Votre compte est créé. Bienvenue sur MarketGen AI !")
+            st.switch_page("Home.py")
+        st.rerun()  # l'écran demande maintenant le code reçu par e-mail
+
+
+def _verification_form() -> None:
+    user = st.session_state.get("user") or {}
+    ui.render(
+        f"""
+        <div class="mg-auth-head">
+            <div class="mg-auth-title">Vérifiez votre adresse</div>
+            <p class="mg-auth-subtitle">Saisissez le code à 6 chiffres envoyé à
+            <strong>{escape(user.get("email", ""))}</strong>. Il est valable 30 minutes.</p>
+        </div>
+        """
+    )
+    shell.show_flash()
+    with st.form("verify_form", border=False):
+        code = st.text_input("Code de vérification", max_chars=6, placeholder="123456")
+        submitted = st.form_submit_button("Valider mon adresse", type="primary", width="stretch")
+    if submitted:
+        code = code.strip()
+        if len(code) != 6 or not code.isdigit():
+            api.show_error("Le code contient 6 chiffres.")
+        else:
+            try:
+                api.verify_email(code)
+            except api.ApiError as error:
+                if error.session_expired:
+                    shell.go_to_login(error.message)
+                api.show_error(error)
+            else:
+                shell.flash("Votre adresse est vérifiée. Bienvenue sur MarketGen AI !")
+                st.switch_page("Home.py")
+
+    resend, leave = st.columns(2)
+    if resend.button("Renvoyer le code", key="resend_code", width="stretch"):
+        try:
+            api.resend_verification()
+        except api.ApiError as error:
+            if error.session_expired:
+                shell.go_to_login(error.message)
+            api.show_error(error)
+        else:
+            ui.toast_success("Un nouveau code vient de vous être envoyé.")
+    if leave.button("Se déconnecter", key="leave_verification", width="stretch"):
+        shell.go_to_login()
 
 
 with st.container(key="auth_layout"):
@@ -109,6 +157,9 @@ with st.container(key="auth_layout"):
     with left:
         _left_panel()
     with right, st.container(key="auth_card"):
+        if api.is_authenticated():
+            _verification_form()
+            st.stop()
         ui.render(
             """
             <div class="mg-auth-head">

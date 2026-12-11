@@ -15,6 +15,12 @@ os.environ.setdefault("JWT_SECRET", secrets.token_hex(32))
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["GROQ_API_KEY"] = ""
 os.environ["OPENROUTER_API_KEY"] = ""
+# Garde-fous de compte : désactivés par défaut, activés dans les tests qui les vérifient
+# (tous les tests partagent la même adresse IP et créent leurs comptes sans e-mail).
+os.environ["EMAIL_VERIFICATION_REQUIRED"] = "false"
+os.environ["SIGNUP_LIMIT_PER_IP"] = "0"
+os.environ["ENVIRONMENT"] = "test"
+os.environ["SMTP_HOST"] = ""
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/marketgen"
 )
@@ -37,6 +43,7 @@ import app.modules.content.models  # noqa: E402, F401
 from app.ai.providers import get_llm_provider  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.database import Base, get_db, get_session_factory  # noqa: E402
+from app.core.mailer import get_mailer  # noqa: E402
 from app.main import app  # noqa: E402
 from tests.fakes import FakeProvider  # noqa: E402
 
@@ -86,6 +93,42 @@ def fake_llm() -> FakeProvider:
     return FakeProvider()
 
 
+class Mailbox:
+    """Boîte d'envoi factice : les e-mails sont gardés en mémoire."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, str]] = []
+        self.fail = False
+
+    async def send(self, to: str, subject: str, body: str) -> None:
+        if self.fail:
+            from app.core.mailer import MailerError
+
+            raise MailerError("Envoi impossible.")
+        self.sent.append({"to": to, "subject": subject, "body": body})
+
+    def last_code(self) -> str:
+        import re
+
+        return re.search(r"\b(\d{6})\b", self.sent[-1]["body"]).group(1)
+
+
+@pytest.fixture
+def mailbox() -> Mailbox:
+    return Mailbox()
+
+
+@pytest.fixture
+def settings(monkeypatch):
+    """Réglages modifiables le temps d'un test : `settings("signup_limit_per_ip", 2)`."""
+    current = get_settings()
+
+    def change(name: str, value) -> None:
+        monkeypatch.setattr(current, name, value)
+
+    return change
+
+
 @pytest_asyncio.fixture
 async def session_factory(engine: AsyncEngine) -> async_sessionmaker:
     return async_sessionmaker(engine, expire_on_commit=False)
@@ -93,7 +136,10 @@ async def session_factory(engine: AsyncEngine) -> async_sessionmaker:
 
 @pytest_asyncio.fixture
 async def client(
-    engine: AsyncEngine, session_factory: async_sessionmaker, fake_llm: FakeProvider
+    engine: AsyncEngine,
+    session_factory: async_sessionmaker,
+    fake_llm: FakeProvider,
+    mailbox: Mailbox,
 ) -> AsyncIterator[AsyncClient]:
     async def override_get_db():
         async with session_factory() as session:
@@ -102,6 +148,7 @@ async def client(
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_session_factory] = lambda: session_factory
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
+    app.dependency_overrides[get_mailer] = lambda: mailbox
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http_client:
         yield http_client

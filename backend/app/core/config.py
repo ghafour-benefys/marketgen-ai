@@ -15,6 +15,27 @@ class Settings(BaseSettings):
     database_url: str
     jwt_secret: str
 
+    # "production" interdit les réglages de développement (codes d'e-mail dans les logs).
+    environment: str = "development"
+    enable_docs: bool = False  # /docs et /openapi.json, à n'activer qu'en développement
+
+    # Comptes : vérification de l'adresse e-mail, limite d'inscriptions par adresse IP
+    # sur 24 heures (0 = illimité).
+    email_verification_required: bool = True
+    email_code_ttl_minutes: int = 30
+    email_code_max_attempts: int = 5
+    email_code_resend_seconds: int = 60
+    signup_limit_per_ip: int = 3
+
+    # Envoi d'e-mails (codes de vérification et de réinitialisation). Sans SMTP_HOST, le
+    # message est écrit dans les logs du serveur : en développement uniquement.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_starttls: bool = True
+
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
@@ -47,6 +68,9 @@ class Settings(BaseSettings):
     llm_provider_cooldown_seconds: float = 120.0
     # Limite d'usage : appels au modèle par utilisateur sur 24 heures glissantes (0 = illimité).
     ai_daily_call_limit: int = 100
+    # Plafond de dépense global : coût estimé de tous les appels sur 24 heures glissantes,
+    # en dollars (0 = illimité). Au-delà, plus aucun appel au modèle n'est lancé.
+    ai_daily_budget_usd: float = 2.0
 
 
 @lru_cache

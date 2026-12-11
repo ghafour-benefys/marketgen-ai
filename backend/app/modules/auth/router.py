@@ -1,10 +1,14 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 
+from app.core.config import get_settings
 from app.core.database import DbSession
+from app.core.mailer import MailerDep, MailerError
+from app.core.network import client_ip
 from app.core.security import TokenError
 from app.modules.auth import service
 from app.modules.auth.schemas import (
     AuthResponse,
+    EmailCodeRequest,
     RefreshRequest,
     UserLogin,
     UserRead,
@@ -19,15 +23,56 @@ def _auth_response(user, tokens) -> AuthResponse:
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-async def register(payload: UserRegister, db: DbSession) -> AuthResponse:
+async def register(
+    payload: UserRegister, request: Request, db: DbSession, mailer: MailerDep
+) -> AuthResponse:
     try:
-        user = await service.register_user(db, payload)
+        user = await service.register_user(db, payload, ip=client_ip(request))
     except service.EmailAlreadyRegisteredError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Un compte existe déjà avec cette adresse e-mail.",
         ) from exc
+    except service.SignupLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Trop de comptes ont été créés depuis votre connexion aujourd'hui. "
+                "Réessayez demain."
+            ),
+        ) from exc
+    if get_settings().email_verification_required:
+        try:
+            await service.send_email_code(db, user, service.VERIFY, mailer)
+        except MailerError:
+            # Le compte existe : le code pourra être redemandé depuis l'écran de vérification.
+            await db.refresh(user)
     return _auth_response(user, service.issue_tokens(user))
+
+
+def _code_error(error: service.EmailCodeError) -> HTTPException:
+    return HTTPException(status_code=error.status_code, detail=error.message)
+
+
+@router.post("/verify-email", response_model=UserRead)
+async def verify_email(
+    payload: EmailCodeRequest, user: service.CurrentUser, db: DbSession
+) -> UserRead:
+    try:
+        user = await service.verify_email(db, user, payload.code)
+    except service.EmailCodeError as exc:
+        raise _code_error(exc) from exc
+    return UserRead.model_validate(user)
+
+
+@router.post("/resend-verification", status_code=status.HTTP_204_NO_CONTENT)
+async def resend_verification(user: service.CurrentUser, db: DbSession, mailer: MailerDep) -> None:
+    if user.email_verified:
+        return
+    try:
+        await service.send_email_code(db, user, service.VERIFY, mailer)
+    except service.EmailCodeError as exc:
+        raise _code_error(exc) from exc
 
 
 @router.post("/login", response_model=AuthResponse)
