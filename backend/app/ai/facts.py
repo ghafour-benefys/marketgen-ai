@@ -25,6 +25,7 @@ CATEGORY_LABELS = {
     "health": "Promesses médicales ou d'efficacité",
     "certification": "Certifications, labels et récompenses",
     "offer": "Promotions et garanties",
+    "price": "Devise du prix",
     "numbers": "Chiffres",
 }
 
@@ -79,7 +80,13 @@ _LEXICON: dict[str, tuple[str, ...]] = {
         "édition limitée|limited edition|stock limité|limited stock",
         "garanti|guarantee|ضمان|مضمون",
     ),
+    "price": (
+        "usd=|dollar|دولار",
+        "eur=|euro=|euros=|اورو|يورو",
+        "mad=|dh=|dhs=|dirham|درهم",
+    ),
     "ingredients": (
+        "nutriment|nutrient|مغذيات",
         "vitamin|فيتامين",
         "oméga|omega|اوميغا",
         "hyaluroni|هيالورونيك",

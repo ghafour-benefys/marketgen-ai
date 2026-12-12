@@ -135,6 +135,7 @@ def test_providers_without_a_key_are_skipped(monkeypatch):
     monkeypatch.setattr(settings, "openrouter_api_key", "")
     monkeypatch.setattr(settings, "openrouter_model", "un-modele:free")
 
+    monkeypatch.setattr(settings, "llm_provider_order", "gemini,groq,openrouter")
     order = [(p.name, p.model) for p in build_providers(settings)]
     assert order == [
         ("gemini", "gemini-4-hydrogen"),
@@ -146,3 +147,41 @@ def test_providers_without_a_key_are_skipped(monkeypatch):
     assert [p.name for p in build_providers(settings)][-1] == "openrouter"
     monkeypatch.setattr(settings, "groq_api_key", None)
     assert [p.name for p in build_providers(settings)] == ["gemini", "gemini", "openrouter"]
+
+
+def test_default_chain_starts_with_groq_and_ends_with_openrouter(monkeypatch):
+    """Ordre retenu après comparaison : Groq, Gemini, repli Gemini, OpenRouter."""
+    from app.core.config import Settings
+
+    defaults = Settings.model_fields
+    assert defaults["llm_provider_order"].default == "groq,gemini,openrouter"
+    assert defaults["gemini_model"].default == "gemini-3.8-flash"
+    assert "hydrogen" not in defaults["gemini_fallback_model"].default
+
+    settings = get_settings()
+    for name, value in {
+        "gemini_api_key": "g", "gemini_model": "gemini-3.8-flash",
+        "gemini_fallback_model": "gemini-3.5-flash-lite", "groq_api_key": "q",
+        "groq_model": "openai/gpt-oss-120b", "openrouter_api_key": "o",
+        "openrouter_model": "un-modele:free", "llm_provider_order": "groq,gemini,openrouter",
+    }.items():  # fmt: skip
+        monkeypatch.setattr(settings, name, value)
+    assert [(p.name, p.model) for p in build_providers(settings)] == [
+        ("groq", "openai/gpt-oss-120b"),
+        ("gemini", "gemini-3.8-flash"),
+        ("gemini", "gemini-3.5-flash-lite"),
+        ("openrouter", "un-modele:free"),
+    ]
+
+    # Le modèle payant se remet en tête par la configuration seule.
+    monkeypatch.setattr(settings, "llm_provider_order", "gemini,groq,openrouter")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-4-hydrogen")
+    monkeypatch.setattr(settings, "gemini_fallback_model", "gemini-3.8-flash")
+    assert [p.model for p in build_providers(settings)][:2] == [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+    ]
+    # Un nom oublié dans la liste reste dans la chaîne, après les autres.
+    monkeypatch.setattr(settings, "llm_provider_order", "groq")
+    assert [p.name for p in build_providers(settings)][0] == "groq"
+    assert len(build_providers(settings)) == 4

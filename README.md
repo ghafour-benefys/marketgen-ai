@@ -81,7 +81,8 @@ docker compose restart streamlit
 | `DATABASE_URL` | Connexion du backend (`postgresql+asyncpg://…`), cohérente avec les trois valeurs ci-dessus |
 | `JWT_SECRET` | Clé de signature des jetons. Générez-la : `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `GEMINI_API_KEY` | Clé de l'API Google Gemini, obligatoire. À créer sur [Google AI Studio](https://aistudio.google.com/apikey). Lue uniquement par le service `api` |
-| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Modèle principal (`gemini-4-hydrogen`) et modèle de repli (`gemini-3.8-flash`) |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Modèle Gemini (`gemini-3.8-flash`) et son repli (`gemini-3.5-flash-lite`). `gemini-4-hydrogen` n'est plus dans la chaîne par défaut (20 requêtes par jour en gratuit) ; il se remet ici si la facturation est activée |
+| `LLM_PROVIDER_ORDER` | Ordre de la chaîne de secours, par défaut `groq,gemini,openrouter` |
 | `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL` | Fournisseur de secours Groq (API compatible OpenAI). Clé vide = ignoré |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL` | Fournisseur de secours OpenRouter (modèle « :free » à choisir). Clé ou modèle vide = ignoré |
 | `AI_DAILY_CALL_LIMIT` | Appels au modèle autorisés par utilisateur sur 24 h glissantes (`100` ; `0` = illimité) |
@@ -150,8 +151,9 @@ Tout passe par `backend/app/ai/` :
   json_schema)` qui renvoie `LLMResult(text, prompt_tokens, completion_tokens, model,
   provider)`. `GeminiProvider` appelle l'API Gemini avec le SDK officiel `google-genai` ;
   `GenericOpenAIProvider` appelle tout service compatible OpenAI (Groq, OpenRouter).
-  `ProviderChain` les essaie dans l'ordre **Gemini principal → Gemini de repli → Groq →
-  OpenRouter** : elle passe au suivant sur un 429, un 503 ou un délai dépassé, et met de côté
+  `ProviderChain` les essaie dans l'ordre de `LLM_PROVIDER_ORDER`, par défaut **Groq →
+  Gemini → Gemini de repli → OpenRouter** (choix expliqué dans
+  [docs/comparaison-modeles.md](docs/comparaison-modeles.md)) : elle passe au suivant sur un 429, un 503 ou un délai dépassé, et met de côté
   pendant deux minutes un fournisseur qui vient d'échouer. Le fournisseur et le modèle qui
   ont répondu sont journalisés dans `llm_calls`.
 - `quota.py` — garde-fous vérifiés avant chaque appel : adresse e-mail vérifiée, plafond
@@ -190,10 +192,14 @@ subsiste, il est signalé.
   (429), Gemini indisponible (503), délai dépassé (504), réponse vide ou bloquée (502) :
   chaque cas renvoie un message en français affiché tel quel dans l'interface. Un 429,
   un 503 ou un délai dépassé font passer au fournisseur suivant de la chaîne.
-- **Quota gratuit de Gemini.** Le palier gratuit de `gemini-4-hydrogen` est limité à
-  20 requêtes par jour (message de l'API, décembre 2026) : au-delà, la chaîne bascule sur
-  le modèle de repli puis sur Groq. Pour un usage réel, activez la facturation ou placez
-  un modèle au quota plus large dans `GEMINI_MODEL`.
+- **Quotas gratuits.** `gemini-4-hydrogen` et `gemini-3.8-flash` sont limités à
+  20 requêtes par jour sur le palier gratuit (messages de l'API, décembre 2026). Groq
+  (1 000 requêtes et 200 000 jetons par jour) est donc essayé en premier, Gemini ensuite.
+- **Faits inventés.** Les prompts n'admettent que les faits de la fiche produit et du
+  profil de marque, et `app/ai/facts.py` relit chaque texte : ingrédients, lieux de vente,
+  certifications, promotions, promesses médicales, devise et chiffres absents des données
+  saisies sont affichés sous « À vérifier avant publication ». C'est un lexique, pas une
+  preuve : la relecture humaine reste nécessaire.
 - **Coût.** `llm_calls.cost` est estimé avec les prix publics de l'offre payante
   (`PRICES_PER_MTOK` dans `providers.py`) ; sur l'offre gratuite, rien n'est facturé.
 - **Délais.** Un essai chez un fournisseur est borné à 40 s, une génération complète à
@@ -218,7 +224,7 @@ raccourcissement, la durée du brief le plus lent et le coût estimé. Il fait a
 ## Tests et lint
 
 ```bash
-docker compose exec api pytest          # 140 tests
+docker compose exec api pytest          # 142 tests
 docker compose exec api alembic check   # les modèles et les migrations sont alignés
 ruff check .                            # depuis la racine (pip install ruff)
 ```

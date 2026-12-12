@@ -50,14 +50,14 @@ def test_claims_absent_from_the_product_sheet_are_reported():
 
 
 def test_facts_present_in_the_product_sheet_are_not_reported():
-    text = "Notre sérum à l'huile d'argan hydrate et illumine. 249 DH, à la boutique d'Agadir."
+    text = "Notre sérum à l'huile d'argan hydrate et illumine. 249, à la boutique d'Agadir."
     assert _found(text) == {}
 
 
 def test_a_fact_is_recognised_across_languages():
     """« Argan » et « boutique » saisis en français couvrent leur écriture arabe."""
-    assert _found("سيروم بزيت الأركان، فالمحل ديالنا بـ 249 درهم") == {}
-    darija = "متوفر فالصيدليات، مجرّب سريرياً وفيه الفيتامين، التوصيل فابور، ثمن ٢٠٠ درهم"
+    assert _found("سيروم بزيت الأركان، فالمحل ديالنا بـ 249") == {}
+    darija = "متوفر فالصيدليات، مجرّب سريرياً وفيه الفيتامين، التوصيل فابور، ثمن ٢٠٠"
     found = _found(darija)
     assert found["sales"] == ["فالصيدليات", "التوصيل"]
     assert found["health"] == ["سريرياً", "مجرّب"]
@@ -70,6 +70,17 @@ def test_english_claims_are_reported():
     found = _found("Clinically proven, dermatologist tested. Free shipping, 100% organic.")
     assert set(found) == {"health", "certification", "sales", "offer", "numbers"}
     assert found["numbers"] == ["100%"]
+
+
+def test_an_invented_currency_is_reported():
+    """La fiche dit « 249.00 » sans devise : « 249 USD » (vu chez Groq) est à vérifier."""
+    assert _found("At 249 USD, it's a small indulgence.") == {"price": ["usd"]}
+    assert _found("Riche en nutriments, à 249 MAD.") == {
+        "ingredients": ["nutriments"],
+        "price": ["mad"],
+    }
+    source = build_source(BRAND, [{**PRODUCT, "description": "Sérum visage, 249 DH."}])
+    assert _found("Le sérum est à 249 DH, بـ 249 درهم.", source) == {}
 
 
 def test_list_numbers_and_keycap_emojis_are_not_claims():
@@ -88,7 +99,7 @@ def test_scene_numbers_are_not_claims():
 
 def test_extra_instructions_count_as_user_data():
     source = build_source(BRAND, [PRODUCT], "Mettre en avant la livraison gratuite dès 300 DH.")
-    assert _found("Livraison gratuite dès 300 DH !", source) == {}
+    assert _found("Livraison gratuite dès 300 dirhams !", source) == {}
 
 
 def test_similar_words_are_not_confused():

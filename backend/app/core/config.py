@@ -61,9 +61,9 @@ class Settings(BaseSettings):
     # Couche IA : Google Gemini. La clé n'a pas de valeur par défaut et ne quitte pas le serveur.
     gemini_api_key: str | None = None
     # Modèle généraliste recommandé par Google (https://aistudio.google.com/docs/latest-model).
-    gemini_model: str = "gemini-4-hydrogen"
+    gemini_model: str = "gemini-3.8-flash"
     # Modèle Gemini de repli quand le principal est saturé, hors quota ou trop lent.
-    gemini_fallback_model: str | None = "gemini-3.8-flash"
+    gemini_fallback_model: str | None = "gemini-3.5-flash-lite"
     gemini_thinking_level: str = "low"  # low | medium | high | xhigh
     # Fournisseurs de secours compatibles OpenAI, essayés après Gemini. Sans clé ou sans
     # modèle, le fournisseur est simplement ignoré.
@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     openrouter_json_mode: str = "json_schema"
     # Délai d'une tentative sur un fournisseur, puis délai total d'une opération IA
     # (plusieurs tentatives possibles le long de la chaîne de secours).
+    # Ordre de la chaîne de secours : le plus fiable en premier, OpenRouter en dernier.
+    # Un fournisseur absent de la liste est essayé après ceux qui y figurent.
+    llm_provider_order: str = "groq,gemini,openrouter"
     llm_attempt_timeout_seconds: float = 40.0
     llm_timeout_seconds: float = 120.0
     # Durée pendant laquelle un fournisseur qui vient d'échouer est mis de côté.

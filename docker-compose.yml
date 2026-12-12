@@ -24,8 +24,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Définissez JWT_SECRET dans .env (voir .env.example)}
       # Couche IA : Google Gemini. La clé n'est transmise qu'à ce service (jamais à streamlit).
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
-      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-3.8-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-3.5-flash-lite}
+      LLM_PROVIDER_ORDER: ${LLM_PROVIDER_ORDER:-groq,gemini,openrouter}
       GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-low}
       # Fournisseurs gratuits de secours (ignorés si la clé est vide).
       GROQ_API_KEY: ${GROQ_API_KEY:-}

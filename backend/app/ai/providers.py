@@ -505,9 +505,13 @@ def _openai_compatible_providers(settings) -> list[LLMProvider]:
 
 
 def build_providers(settings) -> list[LLMProvider]:
-    """Fournisseurs configurés, dans l'ordre de la chaîne de secours :
-    Gemini principal -> Gemini de repli -> Groq -> OpenRouter."""
-    return [*_gemini_providers(settings), *_openai_compatible_providers(settings)]
+    """Fournisseurs configurés, dans l'ordre de LLM_PROVIDER_ORDER (par défaut
+    Groq -> Gemini principal -> Gemini de repli -> OpenRouter). Un nom absent de la
+    liste est essayé après les autres ; un nom inconnu est ignoré."""
+    available = [*_gemini_providers(settings), *_openai_compatible_providers(settings)]
+    wanted = [name.strip().lower() for name in settings.llm_provider_order.split(",")]
+    rank = {name: index for index, name in reversed(list(enumerate(wanted))) if name}
+    return sorted(available, key=lambda provider: rank.get(provider.name, len(wanted)))
 
 
 @lru_cache
