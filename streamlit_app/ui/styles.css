@@ -1066,6 +1066,28 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
     background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E;
     font-size: 13px; line-height: 1.5;
 }
+/* Studio : section « Générer du contenu ». */
+.mg-generate-title {
+    font-family: var(--mg-font-title);
+    font-weight: 800; font-size: 24px; letter-spacing: -.02em; color: var(--mg-text);
+}
+.mg-generate-text { margin: 4px 0 0; color: var(--mg-text-2); font-size: 14.5px; }
+.mg-results-title {
+    font-family: var(--mg-font-title);
+    font-weight: 700; font-size: 19px; color: var(--mg-text); margin-top: 8px;
+}
+.st-key-studio_generate button {
+    min-height: 54px; font-size: 17px; font-weight: 700;
+}
+/* Bouton « Copier » (HTML) : même allure que les boutons discrets voisins. */
+.mg-copy-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 0; background: transparent; cursor: pointer;
+    color: var(--mg-text-2); font: inherit; font-size: 14px;
+    padding: 6px 10px; min-height: 34px; border-radius: 8px;
+}
+.mg-copy-btn:hover { color: var(--mg-primary); background: var(--mg-primary-soft); }
+.mg-copy-btn.done { color: #047857; background: #ECFDF5; }
 .mg-variant-facts {
     display: flex; gap: 10px; align-items: flex-start;
     padding: 10px 12px; border-radius: 10px;

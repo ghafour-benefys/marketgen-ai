@@ -30,6 +30,9 @@ et prime sur le ton habituel de la marque ; le vocabulaire de la marque reste re
 Exigences de fond :
 - Respecte le Brand Brief : style, consignes de ton, vocabulaire à utiliser et à éviter.
 - Adresse-toi au public cible décrit, en partant de ses besoins.
+- Si un sujet de post est indiqué, les trois variantes traitent ce sujet, chacune sous
+  son angle. Le sujet ne donne pas le droit d'inventer : une promotion ou un lancement
+  ne se chiffre et ne se date que si les données le précisent.
 - L'accroche doit pouvoir être lue seule et donner envie de lire la suite.
 - Le Brand Brief guide le style et le vocabulaire ; ce n'est pas une source de faits.
 
@@ -68,6 +71,7 @@ Prix : {{ (product.price if product.price else "non renseigné") | ud }}
 Produit : (aucun produit précis — parler de la marque dans son ensemble)
 {% endif %}
 
+Sujet du post : {{ (topic if topic is defined and topic else "libre — choisis un sujet utile au public à partir des données ci-dessus") | ud }}
 Consignes complémentaires de l'utilisateur : {{ (instructions if instructions else "aucune") | ud }}
 {% if previous %}
 

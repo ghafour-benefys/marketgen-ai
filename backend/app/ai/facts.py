@@ -132,6 +132,15 @@ _KEYCAP = re.compile(r"\d️?⃣")
 _LIST_NUMBER = re.compile(r"(?m)^\s*\d{1,2}\s?[.)\-:]\s")
 
 
+# Numéro en tête d'une scène de script vidéo : « Scène 1 : », « المشهد 2: », « 3. ».
+_SCENE_NUMBER = re.compile(r"^\s*(?:[^\W\d_]+\s*)?[\d٠-٩]{1,2}\s*[:.)\-–—]\s*")
+
+
+def scene_text(scene: str) -> str:
+    """Scène sans son numéro d'ordre, qui n'est pas une affirmation."""
+    return _SCENE_NUMBER.sub("", scene)
+
+
 def _fold(text: str) -> str:
     """Minuscules, sans accents ni voyelles brèves arabes ; variantes de lettres unifiées."""
     decomposed = unicodedata.normalize("NFKD", text.translate(_ARABIC_DIGITS))

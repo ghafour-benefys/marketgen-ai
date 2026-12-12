@@ -621,3 +621,28 @@ async def test_mixed_words_left_after_regeneration_are_reported(
 
     assert len(fake_llm.calls) == 2  # jamais plus d'une régénération
     assert contents[0]["version"]["warnings"] == ["Mots mélangeant deux alphabets : بريتuel"]
+
+
+async def test_post_topic_is_stored_and_sent_to_the_model(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider
+):
+    brief = await _create_brief(client, alice, cosmetics, topic="  Lancement du sérum, -20 %  ")
+    assert brief["topic"] == "Lancement du sérum, -20 %"
+    fake_llm.queue(_batch("instagram", body="Le sérum arrive : -20 % pour son lancement."))
+    contents = await _generate(client, alice, brief)
+    user_message = fake_llm.calls[-1]["messages"][1]["content"]
+    assert "Sujet du post : Lancement du sérum, -20 %" in user_message
+    # Le sujet est une donnée saisie : son chiffre n'est pas signalé comme inventé.
+    assert contents[0]["version"]["fact_checks"] == []
+
+    without = await _create_brief(client, alice, cosmetics)
+    assert without["topic"] is None
+    await _generate(client, alice, without)
+    assert "Sujet du post : libre" in fake_llm.calls[-1]["messages"][1]["content"]
+
+    too_long = await client.post(
+        f"{API}/brands/{cosmetics['id']}/briefs",
+        json={"objective": "conversion", "platforms": ["x"], "language": "fr", "topic": "a" * 301},
+        headers=alice,
+    )
+    assert too_long.status_code == 422

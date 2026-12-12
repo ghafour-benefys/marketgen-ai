@@ -25,6 +25,8 @@ class Brief(Base):
     content_type: Mapped[str] = mapped_column(String(50))
     # Ton choisi pour cette génération ; NULL : ton de la marque.
     tone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Sujet du post saisi dans le Studio (« lancement du sérum », « conseil beauté »…).
+    topic: Mapped[str | None] = mapped_column(String(300), nullable=True)
     extra_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

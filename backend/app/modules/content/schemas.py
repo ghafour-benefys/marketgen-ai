@@ -112,6 +112,7 @@ class BriefCreate(BaseModel):
     language: Language
     content_type: ContentType = "post_social"
     tone: BriefTone | None = None
+    topic: str | None = Field(default=None, max_length=300)
     extra_instructions: str | None = Field(default=None, max_length=2000)
 
     @field_validator("platforms")
@@ -119,7 +120,7 @@ class BriefCreate(BaseModel):
     def _dedupe(cls, values: list[str]) -> list[str]:
         return list(dict.fromkeys(values))
 
-    @field_validator("extra_instructions")
+    @field_validator("topic", "extra_instructions")
     @classmethod
     def _blank_to_none(cls, value: str | None) -> str | None:
         return (value or "").strip() or None
@@ -137,6 +138,7 @@ class BriefRead(BaseModel):
     language: str
     content_type: str
     tone: str | None
+    topic: str | None
     extra_instructions: str | None
 
 

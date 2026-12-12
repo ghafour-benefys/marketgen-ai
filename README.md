@@ -56,8 +56,22 @@ docker compose exec api alembic upgrade head
 Parcours type : créer un compte, saisir le code reçu par e-mail (sans SMTP, en
 développement, il est écrit dans les logs : `docker compose logs api | grep -A4 "E-mail non
 envoyé"`), créer une marque avec l'assistant, cliquer sur
-**Analyser mon profil** (page Marques), puis saisir un brief dans le **Studio** ; les
-contenus générés se retrouvent dans la **Bibliothèque**.
+**Analyser mon profil** (page Marques), ajouter un produit (bénéfices, ingrédients,
+points de vente, prix), puis ouvrir le **Studio** : la section **Générer du contenu**
+demande un sujet, un ou plusieurs réseaux, un ton et une langue, et affiche trois
+variantes par réseau juste en dessous (accroche, texte, appel à l'action, hashtags,
+compteur de caractères, bouton « Copier » en un clic). Ce que le texte affirme sans que
+cela figure dans la fiche produit est signalé par « À vérifier avant publication ».
+Les contenus générés se retrouvent dans la **Bibliothèque**. Le parcours complet est
+illustré dans [docs/screenshots/parcours-studio/](docs/screenshots/parcours-studio/).
+
+Après une mise à jour du code, relancer les conteneurs pour voir la dernière version
+(l'interface en cours d'exécution peut continuer à servir d'anciennes pages) :
+
+```bash
+docker compose up -d --build
+docker compose restart streamlit
+```
 
 ### Variables d'environnement
 
@@ -204,7 +218,7 @@ raccourcissement, la durée du brief le plus lent et le coût estimé. Il fait a
 ## Tests et lint
 
 ```bash
-docker compose exec api pytest          # 126 tests
+docker compose exec api pytest          # 140 tests
 docker compose exec api alembic check   # les modèles et les migrations sont alignés
 ruff check .                            # depuis la racine (pip install ruff)
 ```

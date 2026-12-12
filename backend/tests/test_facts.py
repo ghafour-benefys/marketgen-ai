@@ -3,7 +3,7 @@
 import pytest
 from httpx import AsyncClient
 
-from app.ai.facts import build_source, unsupported_claims
+from app.ai.facts import build_source, scene_text, unsupported_claims
 from app.ai.gateway import render_prompt
 from app.ai.rules import get_rules
 from app.modules.content.service import build_context
@@ -74,6 +74,16 @@ def test_english_claims_are_reported():
 
 def test_list_numbers_and_keycap_emojis_are_not_claims():
     assert _found("1. Nettoyer\n2. Appliquer\n3️⃣ Masser") == {}
+
+
+def test_scene_numbers_are_not_claims():
+    scenes = ["Scène 1 : gros plan sur le flacon", "المشهد 2: لقطة قريبة", "3. Texte à l'écran"]
+    assert [scene_text(scene) for scene in scenes] == [
+        "gros plan sur le flacon",
+        "لقطة قريبة",
+        "Texte à l'écran",
+    ]
+    assert scene_text("30 % de remise à l'écran") == "30 % de remise à l'écran"
 
 
 def test_extra_instructions_count_as_user_data():

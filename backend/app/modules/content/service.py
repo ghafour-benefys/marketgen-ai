@@ -169,6 +169,7 @@ def build_context(
     language: str,
     instructions: str | None,
     tone: str | None = None,
+    topic: str | None = None,
 ) -> dict[str, Any]:
     """Contexte commun à toutes les plateformes d'un brief."""
     return {
@@ -182,6 +183,7 @@ def build_context(
         "language": language,
         "language_instruction": LANGUAGE_INSTRUCTIONS[language],
         "instructions": instructions,
+        "topic": topic,
         "tone_guide": TONE_GUIDES[tone] if tone else None,
         "variant_guides": VARIANT_GUIDES,
     }
@@ -342,11 +344,12 @@ class FactSources:
 
     def for_brief(self, brief: Brief) -> facts.FactSource:
         """Fiche du produit du brief ; sans produit précis, toutes les fiches de la marque."""
-        key = (brief.product_id, brief.extra_instructions)
+        typed = "\n".join(filter(None, [brief.topic, brief.extra_instructions]))
+        key = (brief.product_id, typed)
         if key not in self._cache:
             product = self.products.get(brief.product_id) if brief.product_id else None
             products = [product] if product else list(self.products.values())
-            self._cache[key] = facts.build_source(self.brand, products, brief.extra_instructions)
+            self._cache[key] = facts.build_source(self.brand, products, typed)
         return self._cache[key]
 
 
@@ -388,7 +391,8 @@ def _version_read(
     read.char_count, read.char_limit, read.char_scope = char_count(read, rules)
     if source is not None:
         texts = [getattr(read, name) for name in facts_fields()]
-        texts += [*(read.video_script or []), *read.hashtags, *read.keywords]
+        texts += [facts.scene_text(scene) for scene in read.video_script or []]
+        texts += [*read.hashtags, *read.keywords]
         read.fact_checks = [
             FactCheckRead(category=check.category, label=check.label, terms=check.terms)
             for check in facts.unsupported_claims(texts, source)
@@ -542,6 +546,7 @@ async def _generation_context(db: AsyncSession, brief: Brief, brand) -> dict[str
         language=brief.language,
         instructions=brief.extra_instructions,
         tone=brief.tone,
+        topic=brief.topic,
     )
 
 

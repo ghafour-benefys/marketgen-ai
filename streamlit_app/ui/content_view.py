@@ -1,6 +1,8 @@
 """Affichage d'un contenu généré : carte d'une variante, avec ses actions
 (copier, régénérer, modifier, historique). Partagé par le Studio et la Bibliothèque."""
 
+import hashlib
+import json
 from datetime import datetime
 from html import escape
 from typing import Any
@@ -130,8 +132,55 @@ def plain_text(content: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def copy_button(text: str, key: str) -> None:
+    """Bouton « Copier » : un seul clic place le texte dans le presse-papiers.
+
+    Le bouton est en HTML parce que le presse-papiers n'est accessible que pendant le
+    clic de l'utilisateur, ce qu'un aller-retour par le serveur ne permet pas."""
+    digest = hashlib.sha1(f"{key}:{text}".encode()).hexdigest()[:12]
+    payload = json.dumps(text).replace("</", "<\\/")
+    st.html(
+        f"""
+        <button type="button" class="mg-copy-btn" id="mgcopy-{digest}"
+            title="Copier le texte dans le presse-papiers">
+            <i class="bi bi-clipboard"></i><span>Copier</span>
+        </button>
+        <script>
+        (() => {{
+            const button = document.getElementById("mgcopy-{digest}");
+            if (!button || button.dataset.ready) return;
+            button.dataset.ready = "1";
+            const text = {payload};
+            const fallback = () => {{
+                const area = document.createElement("textarea");
+                area.value = text;
+                area.style.position = "fixed";
+                area.style.opacity = "0";
+                document.body.appendChild(area);
+                area.select();
+                document.execCommand("copy");
+                area.remove();
+            }};
+            button.addEventListener("click", async () => {{
+                try {{ await navigator.clipboard.writeText(text); }} catch (error) {{ fallback(); }}
+                const label = button.querySelector("span");
+                button.classList.add("done");
+                label.textContent = "Copié";
+                setTimeout(() => {{
+                    button.classList.remove("done");
+                    label.textContent = "Copier";
+                }}, 1800);
+            }});
+        }})();
+        </script>
+        """,
+        width="content",
+        unsafe_allow_javascript=True,
+    )
+
+
 def _toggle(panel: str, content_id: str) -> None:
-    """Ouvre un panneau de la carte (copie, édition, historique) ou le referme."""
+    """Ouvre un panneau de la carte (édition, historique) ou le referme."""
     key = f"panel_{content_id}"
     st.session_state[key] = None if st.session_state.get(key) == panel else panel
 
@@ -254,12 +303,7 @@ def variant_card(
             """
         )
         with st.container(key=f"variantactions_{scope}_{content_id}", horizontal=True):
-            if st.button(
-                "Copier", key=f"copy_{scope}_{content_id}", type="tertiary",
-                icon=":material/content_copy:",
-            ):  # fmt: skip
-                _toggle("copy", content_id)
-                st.rerun()
+            copy_button(plain_text(content), f"{scope}_{content_id}")
             regenerate = st.button(
                 "Régénérer", key=f"regen_{scope}_{content_id}", type="tertiary",
                 icon=":material/autorenew:",
@@ -283,9 +327,6 @@ def variant_card(
             if updated:
                 st.session_state[f"panel_{content_id}"] = None
                 shell.flash("Nouvelle version générée.")
-        elif panel == "copy":
-            ui.muted("Utilisez le bouton de copie en haut à droite du bloc.")
-            st.code(plain_text(content), language=None, wrap_lines=True)
         elif panel == "edit":
             updated = _edit_form(content)
             if updated:
