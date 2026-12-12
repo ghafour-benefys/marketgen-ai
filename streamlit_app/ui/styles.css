@@ -226,6 +226,7 @@ button[data-testid^="stBaseButton"]:disabled {
 }
 
 /* Action destructive (conteneurs dont la clé commence par « danger_ »). */
+[class*="st-key-danger_"] button[data-testid="stBaseButton-primaryFormSubmit"],
 [class*="st-key-danger_"] button[data-testid="stBaseButton-primary"] {
     background: var(--mg-error);
     box-shadow: 0 6px 16px rgba(239, 68, 68, .25);

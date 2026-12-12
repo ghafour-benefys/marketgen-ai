@@ -224,7 +224,7 @@ raccourcissement, la durée du brief le plus lent et le coût estimé. Il fait a
 ## Tests et lint
 
 ```bash
-docker compose exec api pytest          # 142 tests
+docker compose exec api pytest          # 148 tests
 docker compose exec api alembic check   # les modèles et les migrations sont alignés
 ruff check .                            # depuis la racine (pip install ruff)
 ```
@@ -259,7 +259,7 @@ marketgen-ai/
 │   └── tests/
 ├── streamlit_app/
 │   ├── Home.py
-│   ├── pages/               1_Connexion, 2_Marques, 3_Studio, 4_Bibliotheque, 5_Informations_legales
+│   ├── pages/               1_Connexion, 2_Marques, 3_Studio, 4_Bibliotheque, 5_Informations_legales, 6_Mon_compte
 │   ├── ui/                  theme, styles.css, components, content_view, shell, legal, constants
 │   ├── assets/logo.svg
 │   └── api_client.py
@@ -287,6 +287,8 @@ scores, recommandations, visuels, calendrier, métriques) restent dans
 | POST | `/auth/verify-email`, `/auth/resend-verification` | Code à 6 chiffres reçu par e-mail |
 | POST | `/auth/forgot-password`, `/auth/reset-password` | Mot de passe oublié |
 | GET | `/auth/me` | Utilisateur courant |
+| POST | `/auth/logout` | Déconnexion : la session est révoquée côté serveur, ses jetons d'accès et de rafraîchissement sont refusés dès cet instant (table `revoked_sessions`) |
+| POST | `/auth/delete-account` | Suppression du compte et de toutes ses données, après confirmation par mot de passe (page « Mon compte ») |
 | GET, POST | `/brands` | Liste, création (avec audiences initiales facultatives) |
 | GET | `/brands/stats` | Compteurs de l'accueil |
 | GET, PATCH, DELETE | `/brands/{brand_id}` | |

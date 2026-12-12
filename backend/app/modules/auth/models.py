@@ -37,6 +37,17 @@ class LoginAttempt(Base):
     created_at: Mapped[datetime] = created_at_column()
 
 
+class RevokedSession(Base):
+    """Session fermée par une déconnexion : ses jetons sont refusés jusqu'à leur expiration.
+    `session_id` est la revendication « sid » des jetons (ou « jti » pour un ancien jeton)."""
+
+    __tablename__ = "revoked_sessions"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = created_at_column()
+
+
 class EmailCode(Base):
     """Code à 6 chiffres envoyé par e-mail (vérification d'adresse, mot de passe oublié).
     Seule son empreinte est stockée."""

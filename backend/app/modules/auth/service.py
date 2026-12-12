@@ -24,9 +24,10 @@ from app.core.security import (
     create_refresh_token,
     decode_claims,
     hash_password,
+    new_session_id,
     verify_password,
 )
-from app.modules.auth.models import EmailCode, LoginAttempt, User
+from app.modules.auth.models import EmailCode, LoginAttempt, RevokedSession, User
 from app.modules.auth.schemas import TokenPair, UserRegister
 
 logger = logging.getLogger(__name__)
@@ -331,18 +332,49 @@ async def authenticate(db: AsyncSession, email: str, password: str, ip: str | No
     return user
 
 
-def issue_tokens(user: User) -> TokenPair:
+def issue_tokens(user: User, session_id: str | None = None) -> TokenPair:
+    """Paire de jetons d'une même session ; sans `session_id`, une nouvelle session."""
     subject = str(user.id)
+    session_id = session_id or new_session_id()
     return TokenPair(
-        access_token=create_access_token(subject),
-        refresh_token=create_refresh_token(subject),
+        access_token=create_access_token(subject, session_id),
+        refresh_token=create_refresh_token(subject, session_id),
         expires_in=get_settings().access_token_expire_minutes * 60,
     )
+
+
+def _session_keys(claims: dict) -> list[str]:
+    """Identifiants sous lesquels la session d'un jeton peut avoir été révoquée."""
+    return [str(key) for key in (claims.get("sid"), claims.get("jti")) if key]
+
+
+async def revoke_session(db: AsyncSession, refresh_token: str) -> None:
+    """Déconnexion : révoque la session du jeton présenté. Tous les jetons issus de la
+    même connexion (accès et rafraîchissement, dans tous les onglets) sont alors refusés.
+    Un jeton invalide ou expiré est ignoré : il n'ouvre déjà plus rien."""
+    try:
+        claims = decode_claims(refresh_token, "refresh")
+    except TokenError:
+        return
+    now = datetime.now(UTC)
+    await db.execute(delete(RevokedSession).where(RevokedSession.expires_at < now))
+    key = _session_keys(claims)[0]
+    if await db.get(RevokedSession, key) is None:
+        expires_at = datetime.fromtimestamp(int(claims["exp"]), UTC)
+        db.add(RevokedSession(session_id=key, expires_at=expires_at))
+    await db.commit()
 
 
 async def _user_from_token(db: AsyncSession, token: str, token_type: str) -> User:
     """Utilisateur désigné par un jeton valide. Lève TokenError sinon."""
     claims = decode_claims(token, token_type)
+    keys = _session_keys(claims)
+    if keys:
+        revoked = await db.execute(
+            select(RevokedSession.session_id).where(RevokedSession.session_id.in_(keys)).limit(1)
+        )
+        if revoked.first() is not None:
+            raise TokenError("Jeton invalide.")  # session fermée par une déconnexion
     try:
         user_id = uuid.UUID(claims["sub"])
     except ValueError as exc:
@@ -359,7 +391,26 @@ async def _user_from_token(db: AsyncSession, token: str, token_type: str) -> Use
 async def refresh_tokens(db: AsyncSession, refresh_token: str) -> tuple[User, TokenPair]:
     """Échange un jeton de rafraîchissement valide contre une nouvelle paire."""
     user = await _user_from_token(db, refresh_token, "refresh")
-    return user, issue_tokens(user)
+    session_id = decode_claims(refresh_token, "refresh").get("sid")
+    return user, issue_tokens(user, session_id)  # même session : une déconnexion ferme tout
+
+
+class WrongPasswordError(Exception):
+    pass
+
+
+async def delete_account(db: AsyncSession, user: User, password: str) -> None:
+    """Supprime le compte et tout ce qui lui appartient, après vérification du mot de passe.
+
+    Les marques partent avec leurs produits, audiences, briefs, contenus et versions
+    (suppressions en cascade), ainsi que les codes e-mail. Les lignes de `llm_calls`
+    restent, détachées du compte : ce sont des compteurs (jetons, durée, coût) sans texte."""
+    valid = await run_in_threadpool(verify_password, password, user.password_hash)
+    if not valid:
+        raise WrongPasswordError
+    await db.execute(delete(LoginAttempt).where(LoginAttempt.email == user.email))
+    await db.delete(user)
+    await db.commit()
 
 
 _bearer = HTTPBearer(auto_error=False, description="Jeton d'accès JWT")

@@ -15,6 +15,7 @@ from ui.theme import apply_theme
 
 LOGIN_PAGE = "pages/1_Connexion.py"
 LEGAL_PAGE = "pages/5_Informations_legales.py"
+ACCOUNT_PAGE = "pages/6_Mon_compte.py"
 
 # libellé -> (icône Bootstrap, page).
 NAV: dict[str, tuple[str, str]] = {
@@ -192,15 +193,22 @@ def _sidebar(current: str, user: dict[str, Any], brands: list[dict[str, Any]]):
         )
         _brand_switcher(brands, active)
         ui.render('<div class="mg-sb-heading">Navigation</div>')
-        selected = option_menu(
-            None,
-            labels,
-            icons=[NAV[label][0] for label in labels],
-            default_index=labels.index(current),
-            key=f"nav_{current}_{st.session_state.get('_nav_seq', 0)}",
-            styles=NAV_STYLES,
-        )
+        if current in NAV:
+            selected = option_menu(
+                None,
+                labels,
+                icons=[NAV[label][0] for label in labels],
+                default_index=labels.index(current),
+                key=f"nav_{current}_{st.session_state.get('_nav_seq', 0)}",
+                styles=NAV_STYLES,
+            )
+        else:
+            # Page hors menu (Mon compte) : liens simples, aucun élément présélectionné.
+            selected = None
+            for label in labels:
+                st.page_link(NAV[label][1], label=label)
         _user_card(user)
+        st.page_link(ACCOUNT_PAGE, label="Mon compte")
         st.page_link(LEGAL_PAGE, label="Informations légales")
 
     if selected and selected != current:

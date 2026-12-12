@@ -8,6 +8,7 @@ from app.core.security import TokenError
 from app.modules.auth import service
 from app.modules.auth.schemas import (
     AuthResponse,
+    DeleteAccountRequest,
     EmailCodeRequest,
     ForgotPasswordRequest,
     RefreshRequest,
@@ -124,6 +125,25 @@ async def refresh(payload: RefreshRequest, db: DbSession) -> AuthResponse:
             detail="Votre session a expiré. Veuillez vous reconnecter.",
         ) from exc
     return _auth_response(user, tokens)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(payload: RefreshRequest, db: DbSession) -> None:
+    """Ferme la session côté serveur : ses jetons sont refusés dès maintenant."""
+    await service.revoke_session(db, payload.refresh_token)
+
+
+@router.post("/delete-account", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_account(
+    payload: DeleteAccountRequest, user: service.CurrentUser, db: DbSession
+) -> None:
+    """Supprime le compte et toutes ses données, après confirmation par mot de passe."""
+    try:
+        await service.delete_account(db, user, payload.password)
+    except service.WrongPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Mot de passe incorrect."
+        ) from exc
 
 
 @router.get("/me", response_model=UserRead)

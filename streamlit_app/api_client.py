@@ -5,6 +5,7 @@ le renouvelle quand il a expiré, et traduit toute erreur en `ApiError` portant
 un message en français prêt à être affiché.
 """
 
+import contextlib
 import json
 import os
 from typing import Any
@@ -159,10 +160,24 @@ def _store_session(payload: dict[str, Any]) -> None:
 
 
 def logout() -> None:
+    """Ferme la session : le serveur révoque ses jetons, puis le navigateur les oublie."""
+    refresh_token = st.session_state.get("refresh_token")
+    if refresh_token:
+        # Serveur injoignable : la session locale est fermée quand même.
+        with contextlib.suppress(ApiError):
+            _send("POST", "/auth/logout", json={"refresh_token": refresh_token})
     for key in SESSION_KEYS:
         st.session_state.pop(key, None)
     # Le cookie lu à l'ouverture de la page reste visible jusqu'au prochain rechargement :
     # ce drapeau empêche de rouvrir la session avec, et demande son effacement.
+    st.session_state["_signed_out"] = True
+
+
+def delete_account(password: str) -> None:
+    """Supprime le compte et toutes ses données, puis ferme la session locale."""
+    _request("POST", "/auth/delete-account", json={"password": password})
+    for key in SESSION_KEYS:
+        st.session_state.pop(key, None)
     st.session_state["_signed_out"] = True
 
 

@@ -126,8 +126,10 @@ ouverte sur votre navigateur. Il n'y a ni cookie publicitaire ni mesure d'audien
 
 ### Vos droits
 
-Vous pouvez demander l'accès à vos données, leur rectification, leur suppression ou la
-suppression de votre compte en écrivant à {_value(v, "LEGAL_CONTACT_EMAIL")}. Vous pouvez
+Vous pouvez supprimer vous-même votre compte et toutes ses données depuis la page
+« Mon compte » de l'application : la suppression est immédiate et définitive. Vous pouvez
+aussi demander l'accès à vos données ou leur rectification en écrivant à
+{_value(v, "LEGAL_CONTACT_EMAIL")}. Vous pouvez
 aussi saisir l'autorité de protection des données compétente :
 {_value(v, "LEGAL_PRIVACY_AUTHORITY")}.
 """
@@ -177,8 +179,7 @@ dommages indirects liés à l'utilisation du service ou des contenus générés.
 ### 7. Suspension et suppression
 
 L'éditeur peut suspendre un compte en cas de non-respect de ces conditions. Vous pouvez
-demander la suppression de votre compte et de vos données à tout moment (voir la page
-Contact).
+supprimer votre compte et vos données à tout moment depuis la page « Mon compte ».
 
 ### 8. Données personnelles
 
