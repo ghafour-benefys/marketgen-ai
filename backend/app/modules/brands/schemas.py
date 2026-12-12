@@ -67,9 +67,11 @@ class ProductBase(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str = ""
     benefits: list[str] = Field(default_factory=list)
+    ingredients: list[str] = Field(default_factory=list)
+    sales_points: list[str] = Field(default_factory=list)
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
 
-    _clean = field_validator("benefits")(_clean_list)
+    _clean = field_validator("benefits", "ingredients", "sales_points")(_clean_list)
 
 
 class ProductCreate(ProductBase):
@@ -80,6 +82,8 @@ class ProductUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = None
     benefits: list[str] | None = None
+    ingredients: list[str] | None = None
+    sales_points: list[str] | None = None
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
 
 

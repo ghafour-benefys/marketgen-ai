@@ -83,8 +83,8 @@ async def list_contents(
 
 @router.get("/contents/{content_id}/versions", response_model=list[VersionRead])
 async def list_versions(owned: OwnedContent, db: DbSession):
-    content, _, _ = owned
-    return await service.list_versions(db, content)
+    content, brief, _ = owned
+    return await service.list_versions(db, content, brief)
 
 
 @router.post(

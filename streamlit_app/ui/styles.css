@@ -1066,6 +1066,16 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
     background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E;
     font-size: 13px; line-height: 1.5;
 }
+.mg-variant-facts {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; border-radius: 10px;
+    background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B;
+    font-size: 13px; line-height: 1.5;
+}
+.mg-variant-facts strong { font-weight: 700; }
+.mg-variant-facts > div > span { display: block; color: #7F1D1D; }
+.mg-variant-facts ul { margin: 4px 0 0; padding-left: 18px; }
+.mg-variant-facts li { margin: 0; }
 [class*="st-key-variantactions_"] {
     border-top: 1px solid var(--mg-border);
     padding-top: 8px;

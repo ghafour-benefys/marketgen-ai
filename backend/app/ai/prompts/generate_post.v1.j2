@@ -30,9 +30,10 @@ et prime sur le ton habituel de la marque ; le vocabulaire de la marque reste re
 Exigences de fond :
 - Respecte le Brand Brief : style, consignes de ton, vocabulaire à utiliser et à éviter.
 - Adresse-toi au public cible décrit, en partant de ses besoins.
-- N'avance que des faits présents dans les données (bénéfices, prix, caractéristiques).
-  N'invente ni chiffres, ni avis clients, ni promotions, ni allégations de santé.
 - L'accroche doit pouvoir être lue seule et donner envie de lire la suite.
+- Le Brand Brief guide le style et le vocabulaire ; ce n'est pas une source de faits.
+
+{% include "_facts_rules.j2" %}
 ---USER---
 <donnees_utilisateur>
 Marque : {{ brand.name | ud }} — {{ brand.sector | ud }}
@@ -59,8 +60,10 @@ Public cible : (non précisé — viser le public naturel de la marque)
 {% if product %}
 Produit : {{ product.name | ud }}
 Description : {{ product.description | ud }}
-Bénéfices : {{ product.benefits | join(", ") | ud }}
-Prix : {{ (product.price if product.price else "non communiqué") | ud }}
+Bénéfices : {{ (product.benefits | join(", ") if product.benefits else "non renseigné") | ud }}
+Ingrédients : {{ (product.ingredients | join(", ") if product.ingredients else "non renseigné") | ud }}
+Points de vente : {{ (product.sales_points | join(", ") if product.sales_points else "non renseigné") | ud }}
+Prix : {{ (product.price if product.price else "non renseigné") | ud }}
 {% else %}
 Produit : (aucun produit précis — parler de la marque dans son ensemble)
 {% endif %}

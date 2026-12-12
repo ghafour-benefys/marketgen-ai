@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai import facts
 from app.ai.errors import AIOutputError
 from app.ai.gateway import AIGateway, run_with_timeout
 from app.ai.rules import (
@@ -22,12 +23,14 @@ from app.ai.rules import (
 from app.core.enums import CalendarStatus
 from app.core.planned_models import CalendarEntry
 from app.modules.brands import service as brands_service
+from app.modules.brands.models import Brand
 from app.modules.content.models import Brief, Content, ContentVersion
 from app.modules.content.schemas import (
     VARIANT_TYPES,
     BriefCreate,
     ContentRead,
     ContentUpdate,
+    FactCheckRead,
     GeneratedBatch,
     GeneratedVariant,
     VersionRead,
@@ -329,7 +332,36 @@ async def _generate_and_shorten(
 # --------------------------------------------------------------------------- #
 # Lecture
 # --------------------------------------------------------------------------- #
-def _version_read(version: ContentVersion, platform: str) -> VersionRead:
+@dataclass
+class FactSources:
+    """Données saisies pour une marque, d'où sort la source de faits de chaque brief."""
+
+    brand: dict[str, Any]
+    products: dict[uuid.UUID, dict[str, Any]]
+    _cache: dict[tuple, facts.FactSource] = field(default_factory=dict)
+
+    def for_brief(self, brief: Brief) -> facts.FactSource:
+        """Fiche du produit du brief ; sans produit précis, toutes les fiches de la marque."""
+        key = (brief.product_id, brief.extra_instructions)
+        if key not in self._cache:
+            product = self.products.get(brief.product_id) if brief.product_id else None
+            products = [product] if product else list(self.products.values())
+            self._cache[key] = facts.build_source(self.brand, products, brief.extra_instructions)
+        return self._cache[key]
+
+
+async def load_fact_sources(db: AsyncSession, brand_id: uuid.UUID) -> FactSources:
+    brand = await db.get(Brand, brand_id)
+    products = await brands_service.list_products(db, brand_id)
+    return FactSources(
+        brand=brands_service.brand_profile(brand),
+        products={product.id: brands_service.product_profile(product) for product in products},
+    )
+
+
+def _version_read(
+    version: ContentVersion, platform: str, source: facts.FactSource | None = None
+) -> VersionRead:
     extras = version.extras or {}
     read = VersionRead(
         id=version.id,
@@ -354,11 +386,26 @@ def _version_read(version: ContentVersion, platform: str) -> VersionRead:
     if mixed:
         read.warnings.append(f"Mots mélangeant deux alphabets : {', '.join(mixed)}")
     read.char_count, read.char_limit, read.char_scope = char_count(read, rules)
+    if source is not None:
+        texts = [getattr(read, name) for name in facts_fields()]
+        texts += [*(read.video_script or []), *read.hashtags, *read.keywords]
+        read.fact_checks = [
+            FactCheckRead(category=check.category, label=check.label, terms=check.terms)
+            for check in facts.unsupported_claims(texts, source)
+        ]
     return read
 
 
+def facts_fields() -> tuple[str, ...]:
+    return ("pin_title", "email_subject", "email_preview", "hook", "body", "cta")
+
+
 def _content_read(
-    content: Content, version: ContentVersion, brief: Brief, version_count: int
+    content: Content,
+    version: ContentVersion,
+    brief: Brief,
+    version_count: int,
+    sources: FactSources,
 ) -> ContentRead:
     return ContentRead(
         id=content.id,
@@ -371,7 +418,7 @@ def _content_read(
         title=content.title,
         created_at=content.created_at,
         version_count=version_count,
-        version=_version_read(version, content.platform),
+        version=_version_read(version, content.platform, sources.for_brief(brief)),
     )
 
 
@@ -380,7 +427,8 @@ async def read_content(db: AsyncSession, content: Content, brief: Brief) -> Cont
     count = await db.execute(
         select(func.count(ContentVersion.id)).where(ContentVersion.content_id == content.id)
     )
-    return _content_read(content, version, brief, count.scalar_one())
+    sources = await load_fact_sources(db, brief.brand_id)
+    return _content_read(content, version, brief, count.scalar_one(), sources)
 
 
 async def list_contents(
@@ -412,16 +460,18 @@ async def list_contents(
             )
         )
     rows = await db.execute(statement)
-    return [_content_read(*row) for row in rows.all()]
+    sources = await load_fact_sources(db, brand_id)
+    return [_content_read(*row, sources) for row in rows.all()]
 
 
-async def list_versions(db: AsyncSession, content: Content) -> list[VersionRead]:
+async def list_versions(db: AsyncSession, content: Content, brief: Brief) -> list[VersionRead]:
+    source = (await load_fact_sources(db, brief.brand_id)).for_brief(brief)
     rows = await db.execute(
         select(ContentVersion)
         .where(ContentVersion.content_id == content.id)
         .order_by(ContentVersion.version_no.desc())
     )
-    return [_version_read(version, content.platform) for version in rows.scalars()]
+    return [_version_read(version, content.platform, source) for version in rows.scalars()]
 
 
 # --------------------------------------------------------------------------- #
@@ -536,7 +586,8 @@ async def generate_brief(
             )
             created.append((content, version))
     await db.commit()
-    return [_content_read(content, version, brief, 1) for content, version in created]
+    sources = await load_fact_sources(db, brief.brand_id)
+    return [_content_read(content, version, brief, 1, sources) for content, version in created]
 
 
 async def regenerate_content(

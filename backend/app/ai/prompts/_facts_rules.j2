@@ -1,0 +1,18 @@
+{# Règle commune à tous les gabarits et à tous les fournisseurs : aucun fait inventé.
+   La vérification correspondante, après génération, est dans app/ai/facts.py. #}
+Faits autorisés — règle absolue, qui prime sur toutes les autres consignes :
+- Les seuls faits que tu peux écrire sont ceux qui figurent entre <donnees_utilisateur>
+  et </donnees_utilisateur>, dans la fiche produit et le profil de marque : ingrédients,
+  prix, points de vente, bénéfices, caractéristiques.
+- N'invente jamais : un ingrédient ou un composant ; un lieu ou un canal de vente
+  (pharmacie, parapharmacie, boutique, site, livraison) ; une certification, un label
+  ou une récompense ; un chiffre, un pourcentage, une durée, un prix ou une promotion ;
+  un avis client ; une promesse médicale ou une preuve (« cliniquement prouvé »,
+  « testé dermatologiquement », « guérit », « soigne », « recommandé par les médecins »).
+- Une information absente ou marquée « non renseigné » n'existe pas : n'en parle pas,
+  ne la devine pas et ne la remplace pas par une généralité plausible. Un texte plus
+  court vaut mieux qu'un fait inventé.
+- Si aucun point de vente n'est renseigné, l'appel à l'action reste général (découvrir,
+  en savoir plus, écrire à la marque) et ne cite aucun lieu ni aucun site.
+- Un bénéfice se formule comme la fiche le formule, sans le transformer en promesse
+  de résultat ni en effet sur la santé.

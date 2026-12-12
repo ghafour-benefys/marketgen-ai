@@ -143,6 +143,14 @@ class BriefRead(BaseModel):
 # --------------------------------------------------------------------------- #
 # Contenus et versions
 # --------------------------------------------------------------------------- #
+class FactCheckRead(BaseModel):
+    """Affirmations à vérifier : absentes de la fiche produit et du profil de marque."""
+
+    category: str
+    label: str
+    terms: list[str]
+
+
 class VersionRead(BaseModel):
     id: uuid.UUID
     version_no: int
@@ -159,6 +167,9 @@ class VersionRead(BaseModel):
     created_at: datetime
     # Dépassements de longueur restants par rapport à platform_rules.yaml.
     warnings: list[str] = []
+    # « À vérifier avant publication » : ingrédients, lieux de vente, chiffres, promesses…
+    # relevés dans le texte et introuvables dans les données saisies.
+    fact_checks: list[FactCheckRead] = []
     # Compteur de caractères : longueur, limite du réseau, et ce qui est compté
     # (« body » : le corps ; « post » : la publication entière, pour X).
     char_count: int = 0

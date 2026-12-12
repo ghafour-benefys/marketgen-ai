@@ -136,6 +136,8 @@ def product_profile(product: Product) -> dict[str, Any]:
         "name": product.name,
         "description": product.description,
         "benefits": list(product.benefits),
+        "ingredients": list(product.ingredients),
+        "sales_points": list(product.sales_points),
         "price": None if product.price is None else str(product.price),
     }
 

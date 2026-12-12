@@ -66,6 +66,13 @@ class Product(Base):
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     benefits: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    # Seules sources admises pour ces sujets : le modèle n'a pas le droit d'en inventer.
+    ingredients: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default="{}"
+    )
+    sales_points: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default="{}"
+    )
     price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
 
     brand: Mapped[Brand] = relationship(back_populates="products")

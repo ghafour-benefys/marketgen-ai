@@ -453,6 +453,18 @@ def product_dialog(brand_id: str, product: dict[str, Any] | None = None) -> None
             height=100,
             help="Un bénéfice par ligne.",
         )
+        ingredients = st.text_area(
+            "Ingrédients ou composition",
+            value="\n".join(product_data.get("ingredients", [])),
+            height=80,
+            help="Un par ligne. Les textes générés ne citeront aucun autre ingrédient.",
+        )
+        sales_points = st.text_area(
+            "Points de vente",
+            value="\n".join(product_data.get("sales_points", [])),
+            height=80,
+            help="Un par ligne : site, boutique, ville, livraison… Aucun autre lieu ne sera cité.",
+        )
         price_value = st.number_input(
             "Prix (facultatif)",
             value=float(price) if price is not None else None,
@@ -471,6 +483,8 @@ def product_dialog(brand_id: str, product: dict[str, Any] | None = None) -> None
         "name": name.strip(),
         "description": description.strip(),
         "benefits": split_words(benefits),
+        "ingredients": split_words(ingredients),
+        "sales_points": split_words(sales_points),
         "price": None if price_value is None else f"{price_value:.2f}",
     }
     _save_item(brand_id, "products", product, payload)
@@ -570,7 +584,14 @@ def _product_html(product: dict[str, Any]) -> str:
         </div>
         {description}
         {ui.badges(product["benefits"], "gris")}
+        {_facts_line("Ingrédients", product.get("ingredients"))}
+        {_facts_line("Points de vente", product.get("sales_points"))}
     """
+
+
+def _facts_line(label: str, values: list[str] | None) -> str:
+    text = escape(", ".join(values)) if values else "non renseigné"
+    return f'<p class="mg-mini-text"><strong>{label} :</strong> {text}</p>'
 
 
 def _audience_html(audience: dict[str, Any]) -> str:

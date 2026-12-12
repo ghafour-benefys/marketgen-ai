@@ -85,6 +85,26 @@ def counter_html(version: dict[str, Any]) -> str:
     ).replace(",", "\u202f")
 
 
+def fact_checks_html(version: dict[str, Any]) -> str:
+    """Affirmations relevées par l'API et introuvables dans la fiche produit."""
+    checks = version.get("fact_checks") or []
+    if not checks:
+        return ""
+    rows = "".join(
+        f"<li><strong>{escape(check['label'])} :</strong> "
+        + ", ".join(f"« {escape(term)} »" for term in check["terms"])
+        + "</li>"
+        for check in checks
+    )
+    return (
+        f'<div class="mg-variant-facts">{ui.icon("exclamation-triangle")}<div>'
+        "<strong>À vérifier avant publication</strong>"
+        "<span>Ces éléments ne figurent pas dans la fiche produit ni dans le profil "
+        "de marque. Corrigez le texte ou complétez la fiche.</span>"
+        f"<ul>{rows}</ul></div></div>"
+    )
+
+
 def plain_text(content: dict[str, Any]) -> str:
     """Texte prêt à coller dans la plateforme."""
     version = content["version"]
@@ -229,6 +249,7 @@ def variant_card(
                 {text_html(version, content["language"])}
                 {counter_html(version)}
                 {warnings}
+                {fact_checks_html(version)}
             </div>
             """
         )
