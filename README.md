@@ -126,6 +126,16 @@ Aucun secret n'est écrit dans le code ; `.env` est ignoré par Git. Après avoi
 docker compose -f docker-compose.prod.yml --env-file .env up -d --build
 ```
 
+**Secret des jetons.** En production, `JWT_SECRET` doit être une valeur aléatoire d'au
+moins 32 caractères (le démarrage est refusé sinon). Pour en générer un sans l'afficher :
+
+```bash
+python -c "import secrets; print('JWT_SECRET=' + secrets.token_urlsafe(64))" > .env.production
+```
+
+Copiez la ligne obtenue dans le `.env` du serveur. `.env.production` est ignoré par Git.
+Changer ce secret déconnecte toutes les sessions ouvertes.
+
 `docker-compose.prod.yml` diffère du fichier de développement : le code est dans les images
 (aucun dossier monté, pas de `--reload`), `ENVIRONMENT=production`, et seule l'interface est
 publiée, sur `127.0.0.1:8501` par défaut. **Le HTTPS est assuré par le proxy de l'hébergeur**
