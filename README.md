@@ -23,11 +23,12 @@ Plateforme SaaS qui génère, analyse et optimise du contenu marketing avec l'IA
 | --- | --- | --- |
 | ![Studio en darija](docs/screenshots/studio-darija.png) | ![Étape 3 de l'assistant](docs/screenshots/assistant-ton.png) | ![Connexion sur mobile](docs/screenshots/mobile-connexion.png) |
 
-> Captures prises le 11 décembre 2026 dans l'application réelle (Chrome, compte de
-> démonstration). Les textes sont de vraies réponses des modèles : Brand Brief et Studio
-> en français par Gemini (`gemini-3.8-flash`, le modèle de repli), Studio en darija par
-> Groq (`openai/gpt-oss-120b`). Le modèle principal `gemini-4-hydrogen` avait épuisé son
-> quota gratuit du jour (20 requêtes) : la chaîne de secours a pris le relais.
+> Captures prises dans l'application réelle le 12 décembre 2026 (compte et marque de
+> démonstration). Les textes sont de vraies réponses des modèles : Studio en français et
+> en darija par Groq (`openai/gpt-oss-120b`, premier de la chaîne). Les encadrés rouges
+> « À vérifier avant publication » signalent ce que le texte affirme sans que cela figure
+> dans la fiche produit. Les captures Marques, Brand Brief (rédigé par Gemini
+> `gemini-3.8-flash`), assistant et mobile datent du 11 décembre.
 
 ## Démarrage
 
