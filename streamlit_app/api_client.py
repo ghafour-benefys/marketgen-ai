@@ -272,6 +272,7 @@ def _request(
     auth: bool = True,
     timeout: httpx.Timeout = TIMEOUT,
     headers: dict[str, str] | None = None,
+    raw: bool = False,
 ) -> Any:
     extra_headers = headers or {}
 
@@ -294,6 +295,8 @@ def _request(
             raise ApiError(MSG_SESSION_EXPIRED, 401)
 
     if response.is_success:
+        if raw:
+            return response.content
         return None if response.status_code == 204 else response.json()
     raise ApiError(_error_message(response), response.status_code)
 
@@ -416,6 +419,21 @@ def create_brief(brand_id: str, data: dict[str, Any]) -> dict[str, Any]:
 
 def generate_brief(brief_id: str) -> list[dict[str, Any]]:
     return _request("POST", f"/briefs/{brief_id}/generate", timeout=AI_TIMEOUT)
+
+
+def create_content_image(content_id: str, background: str = "auto") -> dict[str, Any]:
+    """Crée ou refait le visuel d'un contenu ; renvoie ses dimensions et une note."""
+    return _request(
+        "POST",
+        f"/contents/{content_id}/image",
+        json={"background": background},
+        timeout=AI_TIMEOUT,
+    )
+
+
+def get_content_image(content_id: str) -> bytes:
+    """Octets PNG du visuel (l'API ne le sert qu'au propriétaire du contenu)."""
+    return _request("GET", f"/contents/{content_id}/image", raw=True)
 
 
 def list_contents(

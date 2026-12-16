@@ -82,6 +82,14 @@ class Settings(BaseSettings):
     # (plusieurs tentatives possibles le long de la chaîne de secours).
     # Ordre de la chaîne de secours : le plus fiable en premier, OpenRouter en dernier.
     # Un fournisseur absent de la liste est essayé après ceux qui y figurent.
+    # Visuels de post : fond d'ambiance par Cloudflare Workers AI (facultatif). Sans ces
+    # deux valeurs, le visuel utilise un dégradé aux couleurs de la marque.
+    cloudflare_account_id: str | None = None
+    cloudflare_api_token: str | None = None
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    cloudflare_image_steps: int = 4
+    image_timeout_seconds: float = 40.0
+
     llm_provider_order: str = "groq,gemini,openrouter"
     llm_attempt_timeout_seconds: float = 40.0
     llm_timeout_seconds: float = 120.0

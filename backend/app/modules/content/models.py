@@ -2,8 +2,8 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy import ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, created_at_column, uuid_pk
@@ -64,4 +64,27 @@ class ContentVersion(Base):
     extras: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     source: Mapped[str] = mapped_column(String(30))  # "generated" | "manual"
     llm_call_id: Mapped[uuid.UUID | None] = fk("llm_calls.id", ondelete="SET NULL", nullable=True)
+    created_at: Mapped[datetime] = created_at_column()
+
+
+class ContentImage(Base):
+    """Visuel d'un contenu : une seule image par contenu, remplacée quand on la refait."""
+
+    __tablename__ = "content_images"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    content_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("contents.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    # Version du texte dessinée sur l'image.
+    version_id: Mapped[uuid.UUID | None] = fk(
+        "content_versions.id", ondelete="SET NULL", nullable=True
+    )
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    # "template" : dégradé de marque ; "ai" : image d'ambiance d'un modèle.
+    background: Mapped[str] = mapped_column(String(20))
+    provider: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = created_at_column()

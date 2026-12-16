@@ -84,6 +84,8 @@ docker compose restart streamlit
 | `GEMINI_API_KEY` | Clé de l'API Google Gemini, obligatoire. À créer sur [Google AI Studio](https://aistudio.google.com/apikey). Lue uniquement par le service `api` |
 | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Modèle Gemini (`gemini-3.8-flash`) et son repli (`gemini-3.5-flash-lite`). `gemini-4-hydrogen` n'est plus dans la chaîne par défaut (20 requêtes par jour en gratuit) ; il se remet ici si la facturation est activée |
 | `LLM_PROVIDER_ORDER` | Ordre de la chaîne de secours, par défaut `groq,gemini,openrouter` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Facultatif : fond d'ambiance par IA pour les visuels de post (Cloudflare Workers AI). Vides : fond aux couleurs de la marque |
+| `CLOUDFLARE_IMAGE_MODEL` | Modèle d'image, par défaut `@cf/black-forest-labs/flux-1-schnell` |
 | `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL` | Fournisseur de secours Groq (API compatible OpenAI). Clé vide = ignoré |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL` | Fournisseur de secours OpenRouter (modèle « :free » à choisir). Clé ou modèle vide = ignoré |
 | `AI_DAILY_CALL_LIMIT` | Appels au modèle autorisés par utilisateur sur 24 h glissantes (`100` ; `0` = illimité) |
@@ -220,6 +222,28 @@ subsiste, il est signalé.
   `content_versions` gagne `hook` et `extras` (objet et aperçu de
   l'e-mail, scènes TikTok), absents du schéma initial.
 
+### Visuel du post
+
+Chaque contenu a un bouton **Créer l'image** (Studio et Bibliothèque). L'image est au
+format du réseau (Instagram 1080×1350, TikTok 1080×1920, Pinterest 1000×1500, Facebook
+1200×630, LinkedIn 1200×627, X 1200×675, e-mail 1200×600) et se télécharge en PNG.
+
+- **Le texte est dessiné par le serveur** (Pillow, polices Noto) : nom de la marque,
+  accroche et appel à l'action de la version courante, en latin comme en arabe (lettres
+  liées, droite à gauche). Aucun modèle d'image n'écrit de texte : pas de mot inventé ni
+  de lettres déformées.
+- **Fond par défaut : dégradé aux couleurs tirées du nom de la marque.** Aucun service
+  extérieur, aucun quota, aucune clé.
+- **Fond d'ambiance par IA, facultatif** : avec `CLOUDFLARE_ACCOUNT_ID` et
+  `CLOUDFLARE_API_TOKEN`, le fond est demandé à Cloudflare Workers AI (10 000 « neurons »
+  gratuits par jour). Si le service échoue ou si le quota est épuisé, le dégradé de marque
+  est utilisé et l'interface le dit. Ce fond est une illustration, pas une photo du
+  produit : l'interface le rappelle. Chaque appel est journalisé (`post_image`) et compte
+  dans la limite quotidienne par utilisateur.
+- Après une modification ou une régénération du texte, **Refaire l'image** la met à jour.
+
+![Image créée depuis la Bibliothèque](docs/screenshots/visuel/bibliotheque-image.png)
+
 ### Évaluer la génération
 
 ```bash
@@ -235,7 +259,7 @@ raccourcissement, la durée du brief le plus lent et le coût estimé. Il fait a
 ## Tests et lint
 
 ```bash
-docker compose exec api pytest          # 150 tests
+docker compose exec api pytest          # 173 tests
 docker compose exec api alembic check   # les modèles et les migrations sont alignés
 ruff check .                            # depuis la racine (pip install ruff)
 ```
@@ -310,6 +334,8 @@ scores, recommandations, visuels, calendrier, métriques) restent dans
 | GET | `/brands/{brand_id}/contents?platform=&q=` | Bibliothèque (version courante) |
 | GET | `/contents/{id}/versions` | Historique |
 | POST | `/contents/{id}/regenerate` | Nouvelle version générée de la même variante |
+| POST | `/contents/{id}/image` | Crée ou refait le visuel du contenu (`background` : `auto` ou `template`) |
+| GET | `/contents/{id}/image` | Visuel en PNG ; `/image/info` pour ses dimensions et son état |
 | PATCH | `/contents/{id}` | Édition manuelle → nouvelle version (`source="manual"`) |
 
 Toute ressource est rattachée à une marque : **404** si elle n'appartient pas à

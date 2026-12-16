@@ -260,6 +260,55 @@ def _history(content: dict[str, Any]) -> None:
     ui.render(f'<div class="mg-versions">{"".join(blocks)}</div>')
 
 
+def _image_panel(content: dict[str, Any], scope: str) -> None:
+    """Visuel du contenu : aperçu, téléchargement, et bouton pour le refaire."""
+    content_id = content["id"]
+    cache_key = f"image_{content_id}"
+    note_key = f"image_note_{content_id}"
+
+    def create() -> None:
+        with st.spinner("Création de l'image…"):
+            info = shell.call(api.create_content_image, content_id)
+        if info:
+            st.session_state.pop(cache_key, None)
+            st.session_state[note_key] = info.get("note")
+            content["has_image"] = True
+
+    if not content.get("has_image"):
+        create()
+    if not content.get("has_image"):
+        # Échec : on referme le panneau pour ne pas relancer la création à chaque affichage.
+        st.session_state[f"panel_{content_id}"] = None
+        return
+    if cache_key not in st.session_state:
+        data = shell.call(api.get_content_image, content_id)
+        if not data:
+            return
+        st.session_state[cache_key] = data
+    data = st.session_state[cache_key]
+
+    with st.container(key=f"imagepanel_{scope}_{content_id}"):
+        st.image(data, width=360)
+        if st.session_state.get(note_key):
+            st.caption(st.session_state[note_key])
+        with st.container(key=f"imageactions_{scope}_{content_id}", horizontal=True):
+            st.download_button(
+                "Télécharger l'image",
+                data=data,
+                file_name=f"post-{content['platform']}-{content_id[:8]}.png",
+                mime="image/png",
+                key=f"imgdl_{scope}_{content_id}",
+                icon=":material/download:",
+            )
+            if st.button(
+                "Refaire l'image", key=f"imgredo_{scope}_{content_id}", type="tertiary",
+                icon=":material/autorenew:",
+                help="À utiliser après avoir modifié ou régénéré le texte.",
+            ):  # fmt: skip
+                create()
+                st.rerun()
+
+
 def variant_card(
     content: dict[str, Any], *, scope: str, show_platform: bool = False
 ) -> dict[str, Any] | None:
@@ -315,6 +364,12 @@ def variant_card(
                 _toggle("edit", content_id)
                 st.rerun()
             if st.button(
+                "Voir l'image" if content.get("has_image") else "Créer l'image",
+                key=f"imgbtn_{scope}_{content_id}", type="tertiary", icon=":material/image:",
+            ):  # fmt: skip
+                _toggle("image", content_id)
+                st.rerun()
+            if st.button(
                 f"Historique ({content['version_count']})", key=f"hist_{scope}_{content_id}",
                 type="tertiary", icon=":material/history:",
             ):  # fmt: skip
@@ -334,4 +389,6 @@ def variant_card(
                 shell.flash("Vos modifications sont enregistrées dans une nouvelle version.")
         elif panel == "history":
             _history(content)
+        elif panel == "image":
+            _image_panel(content, scope)
     return updated

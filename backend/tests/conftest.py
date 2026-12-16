@@ -40,6 +40,7 @@ from sqlalchemy.pool import NullPool  # noqa: E402
 
 import app.core.planned_models  # noqa: E402, F401
 import app.modules.content.models  # noqa: E402, F401
+from app.ai.images import get_image_provider
 from app.ai.providers import get_llm_provider  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.database import Base, get_db, get_session_factory  # noqa: E402
@@ -149,6 +150,8 @@ async def client(
     app.dependency_overrides[get_session_factory] = lambda: session_factory
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
     app.dependency_overrides[get_mailer] = lambda: mailbox
+    # Aucun service d'image par défaut : les tests qui en veulent un le remplacent.
+    app.dependency_overrides[get_image_provider] = lambda: None
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http_client:
         yield http_client

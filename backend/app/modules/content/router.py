@@ -1,19 +1,21 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.ai.gateway import Gateway
 from app.ai.quota import AIQuota
 from app.core.database import DbSession
 from app.modules.auth.service import CurrentUser
 from app.modules.brands.service import CurrentBrand
-from app.modules.content import service
+from app.modules.content import images, service
 from app.modules.content.schemas import (
     BriefCreate,
     BriefRead,
     ContentRead,
     ContentUpdate,
+    ImageCreate,
+    ImageRead,
     Platform,
     VersionRead,
 )
@@ -99,3 +101,42 @@ async def regenerate(owned: OwnedContent, user: CurrentUser, db: DbSession, gate
 async def update_content(payload: ContentUpdate, owned: OwnedContent, db: DbSession):
     content, brief, _ = owned
     return await service.update_content(db, content, brief, payload)
+
+
+# --------------------------------------------------------------------------- #
+# Visuel du post
+# --------------------------------------------------------------------------- #
+@router.post("/contents/{content_id}/image", response_model=ImageRead, dependencies=[AIQuota])
+async def create_image(
+    owned: OwnedContent,
+    user: CurrentUser,
+    db: DbSession,
+    provider: images.ImageProvider,
+    payload: ImageCreate | None = None,
+):
+    """Crée (ou refait) l'image du contenu à partir de la version courante du texte."""
+    content, brief, brand = owned
+    mode = (payload or ImageCreate()).background
+    return await images.create_image(db, content, brief, brand, user.id, mode, provider)
+
+
+@router.get("/contents/{content_id}/image/info", response_model=ImageRead)
+async def image_info(owned: OwnedContent, db: DbSession):
+    content, _, _ = owned
+    image = await images.get_image(db, content.id)
+    if image is None:
+        raise _not_found("Ce contenu n'a pas encore d'image.")
+    return images.image_read(image, content)
+
+
+@router.get("/contents/{content_id}/image", response_class=Response)
+async def download_image(owned: OwnedContent, db: DbSession):
+    content, _, _ = owned
+    image = await images.get_image(db, content.id)
+    if image is None:
+        raise _not_found("Ce contenu n'a pas encore d'image.")
+    return Response(
+        content=image.data,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store"},
+    )

@@ -179,6 +179,26 @@ class VersionRead(BaseModel):
     char_scope: str = "body"
 
 
+class ImageCreate(BaseModel):
+    # "auto" : fond d'ambiance par IA si un service est configuré, sinon dégradé de marque.
+    background: Literal["auto", "template"] = "auto"
+
+
+class ImageRead(BaseModel):
+    content_id: uuid.UUID
+    version_id: uuid.UUID | None
+    width: int
+    height: int
+    background: str
+    provider: str | None
+    model: str | None
+    created_at: datetime
+    # Message à afficher (ex. fond IA indisponible, dégradé utilisé à la place).
+    note: str | None = None
+    # La version courante du texte a changé depuis la création de l'image.
+    outdated: bool = False
+
+
 class ContentRead(BaseModel):
     id: uuid.UUID
     brief_id: uuid.UUID
@@ -191,6 +211,7 @@ class ContentRead(BaseModel):
     created_at: datetime
     version_count: int
     version: VersionRead  # version courante
+    has_image: bool = False
 
 
 class ContentUpdate(BaseModel):

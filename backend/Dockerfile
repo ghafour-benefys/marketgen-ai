@@ -8,6 +8,11 @@ WORKDIR /app
 
 # Les dépendances de test (pytest, ruff) ne sont pas installées dans l'image de production.
 ARG INSTALL_DEV=true
+# Polices des visuels de post (latin et arabe) et mise en forme de l'arabe (fribidi).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-noto-core libfribidi0 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt requirements-dev.txt ./
 RUN pip install -r requirements.txt \
     && if [ "$INSTALL_DEV" = "true" ]; then pip install -r requirements-dev.txt; fi

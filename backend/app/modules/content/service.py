@@ -24,7 +24,7 @@ from app.core.enums import CalendarStatus
 from app.core.planned_models import CalendarEntry
 from app.modules.brands import service as brands_service
 from app.modules.brands.models import Brand
-from app.modules.content.models import Brief, Content, ContentVersion
+from app.modules.content.models import Brief, Content, ContentImage, ContentVersion
 from app.modules.content.schemas import (
     VARIANT_TYPES,
     BriefCreate,
@@ -410,6 +410,7 @@ def _content_read(
     brief: Brief,
     version_count: int,
     sources: FactSources,
+    has_image: bool = False,
 ) -> ContentRead:
     return ContentRead(
         id=content.id,
@@ -423,6 +424,7 @@ def _content_read(
         created_at=content.created_at,
         version_count=version_count,
         version=_version_read(version, content.platform, sources.for_brief(brief)),
+        has_image=has_image,
     )
 
 
@@ -432,7 +434,12 @@ async def read_content(db: AsyncSession, content: Content, brief: Brief) -> Cont
         select(func.count(ContentVersion.id)).where(ContentVersion.content_id == content.id)
     )
     sources = await load_fact_sources(db, brief.brand_id)
-    return _content_read(content, version, brief, count.scalar_one(), sources)
+    image = await db.execute(
+        select(ContentImage.id).where(ContentImage.content_id == content.id)
+    )
+    return _content_read(
+        content, version, brief, count.scalar_one(), sources, image.first() is not None
+    )
 
 
 async def list_contents(
@@ -465,7 +472,17 @@ async def list_contents(
         )
     rows = await db.execute(statement)
     sources = await load_fact_sources(db, brand_id)
-    return [_content_read(*row, sources) for row in rows.all()]
+    illustrated = set(
+        (
+            await db.execute(
+                select(ContentImage.content_id)
+                .join(Content, ContentImage.content_id == Content.id)
+                .join(Brief, Content.brief_id == Brief.id)
+                .where(Brief.brand_id == brand_id)
+            )
+        ).scalars()
+    )
+    return [_content_read(*row, sources, row[0].id in illustrated) for row in rows.all()]
 
 
 async def list_versions(db: AsyncSession, content: Content, brief: Brief) -> list[VersionRead]:
