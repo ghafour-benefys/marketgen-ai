@@ -559,3 +559,12 @@ async def test_instagram_refusal_and_foreign_state_are_reported(
     }  # fmt: skip
     refused = await client.post(url, json={"code": "c", "state": state}, headers=alice)
     assert refused.status_code == 502 and "Invalid authorization code" in refused.json()["detail"]
+
+
+def test_a_login_configuration_replaces_the_list_of_permissions():
+    client = MetaClient(
+        app_id="app-id", app_secret="app-secret", redirect_uri=REDIRECT, config_id="cfg-42"
+    )
+    query = parse_qs(urlparse(client.login_url("etat")).query)
+    assert query["config_id"] == ["cfg-42"] and "scope" not in query
+    assert query["response_type"] == ["code"] and query["state"] == ["etat"]

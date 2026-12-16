@@ -67,6 +67,7 @@ def _cached_client() -> MetaClient | None:
         app_secret=settings.meta_app_secret,
         redirect_uri=settings.meta_redirect_uri,
         version=settings.meta_graph_version,
+        config_id=settings.meta_login_config_id,
     )
 
 

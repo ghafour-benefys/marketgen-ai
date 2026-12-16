@@ -56,6 +56,7 @@ class MetaClient:
         app_secret: str,
         redirect_uri: str,
         version: str = "v26.0",
+        config_id: str | None = None,
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
         poll_interval: float = 2.0,
@@ -64,6 +65,7 @@ class MetaClient:
         self.app_secret = app_secret
         self.redirect_uri = redirect_uri
         self.version = version
+        self.config_id = config_id
         self.poll_interval = poll_interval
         self._client = httpx.AsyncClient(
             base_url=f"https://graph.facebook.com/{version}",
@@ -110,12 +112,15 @@ class MetaClient:
     # Connexion (OAuth)
     # ----------------------------------------------------------------------- #
     def login_url(self, state: str) -> str:
+        # Avec « Facebook Login for Business », les autorisations sont celles de la
+        # configuration de connexion : on envoie son identifiant à la place de la liste.
+        asked = {"config_id": self.config_id} if self.config_id else {"scope": ",".join(SCOPES)}
         query = urlencode(
             {
                 "client_id": self.app_id,
                 "redirect_uri": self.redirect_uri,
                 "state": state,
-                "scope": ",".join(SCOPES),
+                **asked,
                 "response_type": "code",
             }
         )

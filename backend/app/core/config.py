@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     # (page « Réseaux » de l'interface, ex. http://localhost:8501/Reseaux).
     meta_redirect_uri: str | None = None
     meta_graph_version: str = "v26.0"
+    # « Facebook Login for Business » : identifiant de la configuration de connexion créée
+    # dans l'application Meta. Renseigné, il remplace la liste des autorisations demandées.
+    meta_login_config_id: str | None = None
     # Connexion directe avec Instagram (sans Page Facebook) : identifiant et secret de la
     # rubrique « Instagram » de l'application Meta, différents de ceux de Facebook Login.
     instagram_app_id: str | None = None
