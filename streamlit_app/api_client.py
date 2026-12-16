@@ -450,8 +450,10 @@ def social_status(brand_id: str) -> dict[str, Any]:
     return _request("GET", f"/brands/{brand_id}/social")
 
 
-def social_connect_url(brand_id: str) -> str:
-    return _request("GET", f"/brands/{brand_id}/social/connect-url")["url"]
+def social_connect_url(brand_id: str, network: str = "facebook") -> str:
+    return _request(
+        "GET", f"/brands/{brand_id}/social/connect-url", params={"network": network}
+    )["url"]
 
 
 def social_callback(code: str, state: str) -> dict[str, Any]:
@@ -462,8 +464,9 @@ def social_choose_page(brand_id: str, page_id: str) -> dict[str, Any]:
     return _request("POST", f"/brands/{brand_id}/social/page", json={"page_id": page_id})
 
 
-def social_disconnect(brand_id: str) -> None:
-    _request("DELETE", f"/brands/{brand_id}/social")
+def social_disconnect(brand_id: str, network: str | None = None) -> None:
+    params = {"network": network} if network else None
+    _request("DELETE", f"/brands/{brand_id}/social", params=params)
 
 
 def publish_content(content_id: str, confirm_warnings: bool = False) -> dict[str, Any]:

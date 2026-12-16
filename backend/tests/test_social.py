@@ -9,8 +9,8 @@ from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.main import app
-from app.modules.social.meta import SCOPES, MetaClient
-from app.modules.social.service import get_meta_client
+from app.modules.social.meta import INSTAGRAM_SCOPES, SCOPES, InstagramClient, MetaClient
+from app.modules.social.service import get_instagram_client, get_meta_client
 from tests.conftest import API
 from tests.fakes import FakeProvider
 from tests.test_generation import _batch, _create_brief, _generate, cosmetics  # noqa: F401
@@ -268,8 +268,10 @@ async def test_instagram_post_is_published_through_a_signed_public_image_link(
 
     # Le lien signé sert l'image sans connexion ; un lien falsifié est refusé.
     public = await client.get(urlparse(image_url).path)
-    assert public.status_code == 200 and public.content.startswith(b"\x89PNG")
-    assert (await client.get(f"{API}/public/images/faux.jeton.signe.png")).status_code == 400
+    # Instagram n'accepte que le JPEG : l'image PNG est convertie à la volée.
+    assert image_url.endswith(".jpg") and public.headers["content-type"] == "image/jpeg"
+    assert public.status_code == 200 and public.content.startswith(b"\xff\xd8\xff")
+    assert (await client.get(f"{API}/public/images/faux.jeton.signe.jpg")).status_code == 400
 
 
 async def test_warnings_must_be_confirmed_before_publishing(
@@ -350,3 +352,210 @@ async def test_publishing_is_refused_for_other_networks_other_users_and_unlinked
     other = await client.post(f"{API}/contents/{linkedin['id']}/publish", headers=alice)
     assert other.status_code == 422
     assert meta.requests == []
+
+
+# --------------------------------------------------------------------------- #
+# Connexion directe avec Instagram (sans Page Facebook)
+# --------------------------------------------------------------------------- #
+class FakeInstagram:
+    """Répond comme api.instagram.com et graph.instagram.com."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.fail: dict[str, dict] = {}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        host, path = request.url.host, request.url.path
+        for fragment, error in self.fail.items():
+            if fragment in path:
+                return httpx.Response(400, json=error)
+        if host == "api.instagram.com" and path == "/oauth/access_token":
+            item = {"access_token": "jeton-court", "user_id": "17841400000", "permissions": ""}
+            return httpx.Response(200, json={"data": [item]})
+        assert host == "graph.instagram.com", host
+        if path == "/access_token":
+            return httpx.Response(
+                200, json={"access_token": "jeton-insta-secret", "expires_in": 5_183_944}
+            )
+        if path == "/refresh_access_token":
+            return httpx.Response(
+                200, json={"access_token": "jeton-insta-prolonge", "expires_in": 5_183_944}
+            )
+        if path == "/v26.0/me":
+            item = {"user_id": "17841400000", "username": "dar.zitoun"}
+            return httpx.Response(200, json={"data": [item]})
+        if path == "/v26.0/17841400000/media":
+            return httpx.Response(200, json={"id": "conteneur9"})
+        if path == "/v26.0/conteneur9":
+            return httpx.Response(200, json={"status_code": "FINISHED"})
+        if path == "/v26.0/17841400000/media_publish":
+            return httpx.Response(200, json={"id": "media9"})
+        if path == "/v26.0/media9":
+            return httpx.Response(200, json={"permalink": "https://www.instagram.com/p/xyz/"})
+        return httpx.Response(404, json={"error": {"message": f"inconnu : {path}"}})
+
+    def paths(self) -> list[str]:
+        return [request.url.path for request in self.requests]
+
+
+@pytest.fixture
+def insta() -> FakeInstagram:
+    fake = FakeInstagram()
+    client = InstagramClient(
+        app_id="insta-id", app_secret="insta-secret", redirect_uri=REDIRECT,
+        transport=httpx.MockTransport(fake), poll_interval=0,
+    )  # fmt: skip
+    app.dependency_overrides[get_instagram_client] = lambda: client
+    return fake
+
+
+async def _connect_instagram(client: AsyncClient, headers: dict, brand: dict) -> dict:
+    link = await client.get(
+        f"{API}/brands/{brand['id']}/social/connect-url",
+        params={"network": "instagram"},
+        headers=headers,
+    )
+    assert link.status_code == 200, link.text
+    state = parse_qs(urlparse(link.json()["url"]).query)["state"][0]
+    done = await client.post(
+        f"{API}/social/callback", json={"code": "code-insta#_", "state": state}, headers=headers
+    )
+    assert done.status_code == 200, done.text
+    return done.json()
+
+
+async def test_instagram_login_url_goes_to_instagram_with_the_publishing_scopes(
+    client: AsyncClient, alice: dict, cosmetics: dict, insta: FakeInstagram  # noqa: F811
+):
+    base = f"{API}/brands/{cosmetics['id']}/social"
+    status = (await client.get(base, headers=alice)).json()
+    assert (status["configured"], status["instagram_configured"]) == (True, True)
+    assert (status["facebook_configured"], status["connected"]) == (False, False)
+
+    link = await client.get(f"{base}/connect-url", params={"network": "instagram"}, headers=alice)
+    url = urlparse(link.json()["url"])
+    query = parse_qs(url.query)
+    assert (url.netloc, url.path) == ("www.instagram.com", "/oauth/authorize")
+    assert query["client_id"] == ["insta-id"] and query["redirect_uri"] == [REDIRECT]
+    assert query["scope"] == [",".join(INSTAGRAM_SCOPES)] and query["response_type"] == ["code"]
+    assert "insta-secret" not in link.text
+    # Sans application Facebook, la connexion par Facebook reste fermée.
+    assert (await client.get(f"{base}/connect-url", headers=alice)).status_code == 503
+
+
+async def test_instagram_login_links_the_account_without_any_facebook_page(
+    client: AsyncClient, alice: dict, cosmetics: dict, insta: FakeInstagram,  # noqa: F811
+    session_factory, public_url,
+):  # fmt: skip
+    result = await _connect_instagram(client, alice, cosmetics)
+
+    status = result["status"]
+    assert result["brand_id"] == cosmetics["id"]
+    assert (status["connected"], status["instagram_connected"]) == (True, True)
+    assert status["facebook_connected"] is False and status["page_name"] is None
+    assert status["instagram"] == {"available": True, "account": "dar.zitoun", "reason": None}
+    assert status["instagram_token_expires_at"] is not None
+    assert "jeton" not in str(result)
+
+    assert insta.paths() == ["/oauth/access_token", "/access_token", "/v26.0/me"]
+    form = insta.requests[0].content
+    assert b"code-insta" in form and b"#_" not in form and b"%23_" not in form
+    async with session_factory() as session:
+        row = (
+            await session.execute(text("SELECT user_token, ig_token FROM social_accounts"))
+        ).one()
+    assert row.user_token is None and "jeton" not in row.ig_token
+
+
+async def test_instagram_login_publishes_with_its_own_token(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider,  # noqa: F811
+    insta: FakeInstagram, public_url,
+):  # fmt: skip
+    await _connect_instagram(client, alice, cosmetics)
+    content = await _content(client, alice, cosmetics, fake_llm, platform="instagram")
+    url = f"{API}/contents/{content['id']}"
+
+    no_image = await client.post(f"{url}/publish", headers=alice)
+    assert no_image.status_code == 409 and "exige une image" in no_image.json()["detail"]
+
+    await client.post(f"{url}/image", headers=alice)
+    published = await client.post(f"{url}/publish", headers=alice)
+
+    assert published.status_code == 200, published.text
+    assert insta.paths()[-4:] == [
+        "/v26.0/17841400000/media", "/v26.0/conteneur9",
+        "/v26.0/17841400000/media_publish", "/v26.0/media9",
+    ]  # fmt: skip
+    assert published.json()["permalink"] == "https://www.instagram.com/p/xyz/"
+    form = parse_qs(insta.requests[-4].content)
+    assert form[b"access_token"] == [b"jeton-insta-secret"]
+    assert form[b"image_url"][0].endswith(b".jpg")
+
+    # Un contenu Facebook ne peut pas partir : seul Instagram est relié.
+    facebook = await _content(client, alice, cosmetics, fake_llm)
+    refused = await client.post(f"{API}/contents/{facebook['id']}/publish", headers=alice)
+    assert refused.status_code == 409
+
+
+async def test_instagram_token_is_extended_when_it_nears_its_end(
+    client: AsyncClient, alice: dict, cosmetics: dict, fake_llm: FakeProvider,  # noqa: F811
+    insta: FakeInstagram, public_url, session_factory,
+):  # fmt: skip
+    await _connect_instagram(client, alice, cosmetics)
+    content = await _content(client, alice, cosmetics, fake_llm, platform="instagram")
+    await client.post(f"{API}/contents/{content['id']}/image", headers=alice)
+    async with session_factory() as session:
+        await session.execute(
+            text("UPDATE social_accounts SET ig_token_expires_at = now() + interval '3 days'")
+        )
+        await session.commit()
+
+    published = await client.post(f"{API}/contents/{content['id']}/publish", headers=alice)
+
+    assert published.status_code == 200, published.text
+    assert "/refresh_access_token" in insta.paths()
+    form = parse_qs(next(r for r in insta.requests if r.url.path.endswith("/media")).content)
+    assert form[b"access_token"] == [b"jeton-insta-prolonge"]
+    status = (await client.get(f"{API}/brands/{cosmetics['id']}/social", headers=alice)).json()
+    assert status["instagram_token_expires_at"] > "2027-01-15"
+
+
+async def test_each_network_is_unlinked_on_its_own(
+    client: AsyncClient, alice: dict, cosmetics: dict, meta: FakeMeta,  # noqa: F811
+    insta: FakeInstagram, public_url,
+):  # fmt: skip
+    await _connect(client, alice, cosmetics)
+    await _connect_instagram(client, alice, cosmetics)
+    url = f"{API}/brands/{cosmetics['id']}/social"
+    both = (await client.get(url, headers=alice)).json()
+    assert both["facebook"]["available"] and both["instagram"]["account"] == "dar.zitoun"
+
+    await client.delete(url, params={"network": "instagram"}, headers=alice)
+    after = (await client.get(url, headers=alice)).json()
+    assert (after["facebook_connected"], after["instagram_connected"]) == (True, False)
+    assert after["instagram"]["account"] == "eclat.atlas"  # retour au compte relié à la Page
+
+    await client.delete(url, params={"network": "facebook"}, headers=alice)
+    assert (await client.get(url, headers=alice)).json()["connected"] is False
+
+
+async def test_instagram_refusal_and_foreign_state_are_reported(
+    client: AsyncClient, alice: dict, bob: dict, cosmetics: dict, insta: FakeInstagram  # noqa: F811
+):
+    link = await client.get(
+        f"{API}/brands/{cosmetics['id']}/social/connect-url",
+        params={"network": "instagram"}, headers=alice,
+    )  # fmt: skip
+    state = parse_qs(urlparse(link.json()["url"]).query)["state"][0]
+    url = f"{API}/social/callback"
+
+    stolen = await client.post(url, json={"code": "c", "state": state}, headers=bob)
+    assert stolen.status_code == 403 and insta.requests == []
+
+    insta.fail["/oauth/access_token"] = {
+        "error_type": "OAuthException", "code": 400,
+        "error_message": "Invalid authorization code",
+    }  # fmt: skip
+    refused = await client.post(url, json={"code": "c", "state": state}, headers=alice)
+    assert refused.status_code == 502 and "Invalid authorization code" in refused.json()["detail"]

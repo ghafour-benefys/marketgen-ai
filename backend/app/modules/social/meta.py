@@ -1,8 +1,9 @@
-"""Client de l'API Graph de Meta : connexion Facebook, Pages et publication.
+"""Clients de Meta : connexion, Pages et publication.
 
-Une seule application Meta sert aux deux réseaux : la Page Facebook reçoit la publication
-directement ; le compte Instagram professionnel relié à cette Page publie en deux temps
-(création d'un conteneur à partir d'une image publique, puis publication).
+Deux portes d'entrée : `MetaClient` (Facebook Login : une Page, et le compte Instagram
+professionnel relié à cette Page) et `InstagramClient` (connexion directe avec le compte
+Instagram, sans Page). Instagram publie toujours en deux temps : création d'un conteneur
+à partir d'une image publique en JPEG, puis publication.
 """
 
 import asyncio
@@ -84,7 +85,14 @@ class MetaClient:
             ) from error
         if response.status_code >= 400 or (isinstance(payload, dict) and "error" in payload):
             detail = payload.get("error", {}) if isinstance(payload, dict) else {}
-            message = detail.get("error_user_msg") or detail.get("message") or "erreur inconnue"
+            if not isinstance(detail, dict):
+                detail = {}
+            message = (
+                detail.get("error_user_msg")
+                or detail.get("message")
+                or (payload.get("error_message") if isinstance(payload, dict) else None)
+                or "erreur inconnue"
+            )
             logger.warning(
                 "Meta a refusé %s %s (code %s, type %s) : %s",
                 method, path, detail.get("code"), detail.get("type"), str(message)[:300],
@@ -187,38 +195,138 @@ class MetaClient:
     async def publish_instagram(
         self, instagram_id: str, page_token: str, caption: str, image_url: str
     ) -> Published:
-        container = await self._call(
-            "POST",
-            f"/{instagram_id}/media",
-            data={"image_url": image_url, "caption": caption, "access_token": page_token},
+        return await _publish_image(
+            self._call, instagram_id, page_token, caption, image_url, self.poll_interval
         )
-        container_id = str(container["id"])
-        for _ in range(15):  # Meta télécharge l'image avant de rendre le conteneur publiable
-            status = await self._call(
-                "GET",
-                f"/{container_id}",
-                params={"fields": "status_code", "access_token": page_token},
-            )
-            code = status.get("status_code")
-            if code in ("FINISHED", "PUBLISHED"):
-                break
-            if code in ("ERROR", "EXPIRED"):
-                raise SocialError("Instagram n'a pas pu préparer l'image de la publication.")
-            await asyncio.sleep(self.poll_interval)
-        else:
-            raise SocialError("Instagram met trop de temps à préparer la publication. Réessayez.")
-        media = await self._call(
-            "POST",
-            f"/{instagram_id}/media_publish",
-            data={"creation_id": container_id, "access_token": page_token},
+
+
+async def _publish_image(
+    call, instagram_id: str, token: str, caption: str, image_url: str, poll_interval: float
+) -> Published:
+    """Publication Instagram en deux temps : conteneur (Meta télécharge l'image), puis envoi."""
+    container = await call(
+        "POST",
+        f"/{instagram_id}/media",
+        data={"image_url": image_url, "caption": caption, "access_token": token},
+    )
+    container_id = str(container["id"])
+    for _ in range(15):  # Meta télécharge l'image avant de rendre le conteneur publiable
+        status = await call(
+            "GET",
+            f"/{container_id}",
+            params={"fields": "status_code", "access_token": token},
         )
-        media_id = str(media["id"])
-        permalink = None
-        try:
-            details = await self._call(
-                "GET", f"/{media_id}", params={"fields": "permalink", "access_token": page_token}
+        code = status.get("status_code")
+        if code in ("FINISHED", "PUBLISHED"):
+            break
+        if code in ("ERROR", "EXPIRED"):
+            raise SocialError("Instagram n'a pas pu préparer l'image de la publication.")
+        await asyncio.sleep(poll_interval)
+    else:
+        raise SocialError("Instagram met trop de temps à préparer la publication. Réessayez.")
+    media = await call(
+        "POST",
+        f"/{instagram_id}/media_publish",
+        data={"creation_id": container_id, "access_token": token},
+    )
+    media_id = str(media["id"])
+    permalink = None
+    try:
+        details = await call(
+            "GET", f"/{media_id}", params={"fields": "permalink", "access_token": token}
+        )
+        permalink = details.get("permalink")
+    except SocialError:  # la publication est faite ; le lien est un confort
+        pass
+    return Published(media_id, permalink)
+
+
+INSTAGRAM_SCOPES = ("instagram_business_basic", "instagram_business_content_publish")
+
+
+@dataclass(frozen=True)
+class InstagramLogin:
+    token: str
+    expires_in: int | None
+    user_id: str
+    username: str | None
+
+
+class InstagramClient(MetaClient):
+    """Connexion directe avec un compte Instagram professionnel, sans Page Facebook
+    (« Instagram API with Instagram Login »). L'identifiant et le secret sont ceux de la
+    rubrique Instagram de l'application Meta, différents de ceux de Facebook Login."""
+
+    GRAPH = "https://graph.instagram.com"
+    TOKEN_URL = "https://api.instagram.com/oauth/access_token"
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._client.base_url = httpx.URL(f"{self.GRAPH}/{self.version}/")
+
+    def login_url(self, state: str) -> str:
+        query = urlencode(
+            {
+                "client_id": self.app_id,
+                "redirect_uri": self.redirect_uri,
+                "response_type": "code",
+                "scope": ",".join(INSTAGRAM_SCOPES),
+                "state": state,
+            }
+        )
+        return f"https://www.instagram.com/oauth/authorize?{query}"
+
+    async def login(self, code: str) -> InstagramLogin:
+        """Code de retour -> jeton longue durée (60 jours) et compte Instagram."""
+        short = await self._call(
+            "POST",
+            self.TOKEN_URL,
+            data={
+                "client_id": self.app_id,
+                "client_secret": self.app_secret,
+                "grant_type": "authorization_code",
+                "redirect_uri": self.redirect_uri,
+                "code": code.removesuffix("#_"),
+            },
+        )
+        short = _first(short)
+        long = await self._call(
+            "GET",
+            f"{self.GRAPH}/access_token",
+            params={
+                "grant_type": "ig_exchange_token",
+                "client_secret": self.app_secret,
+                "access_token": short["access_token"],
+            },
+        )
+        token = long["access_token"]
+        profile = _first(
+            await self._call(
+                "GET", "/me", params={"fields": "user_id,username", "access_token": token}
             )
-            permalink = details.get("permalink")
-        except SocialError:  # la publication est faite ; le lien est un confort
-            pass
-        return Published(media_id, permalink)
+        )
+        user_id = profile.get("user_id") or short.get("user_id")
+        if not user_id:
+            raise SocialError("Instagram n'a pas renvoyé l'identifiant du compte.")
+        return InstagramLogin(token, long.get("expires_in"), str(user_id), profile.get("username"))
+
+    async def refresh(self, token: str) -> tuple[str, int | None]:
+        payload = await self._call(
+            "GET",
+            f"{self.GRAPH}/refresh_access_token",
+            params={"grant_type": "ig_refresh_token", "access_token": token},
+        )
+        return payload["access_token"], payload.get("expires_in")
+
+    async def publish(self, user_id: str, token: str, caption: str, image_url: str) -> Published:
+        return await _publish_image(
+            self._call, user_id, token, caption, image_url, self.poll_interval
+        )
+
+
+def _first(payload: dict) -> dict:
+    """Certaines réponses d'Instagram sont enveloppées dans {"data": [ … ]}."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        return data[0]
+    return payload

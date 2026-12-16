@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     # (page « Réseaux » de l'interface, ex. http://localhost:8501/Reseaux).
     meta_redirect_uri: str | None = None
     meta_graph_version: str = "v26.0"
+    # Connexion directe avec Instagram (sans Page Facebook) : identifiant et secret de la
+    # rubrique « Instagram » de l'application Meta, différents de ceux de Facebook Login.
+    instagram_app_id: str | None = None
+    instagram_app_secret: str | None = None
+    instagram_redirect_uri: str | None = None
     # Adresse publique de cette API (ex. https://api.exemple.com) : Instagram y télécharge
     # l'image à publier. Vide : publication Instagram désactivée.
     public_api_url: str | None = None

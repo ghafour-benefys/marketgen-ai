@@ -10,8 +10,9 @@ from app.core.db_types import fk
 
 
 class SocialAccount(Base):
-    """Liaison d'une marque avec Meta : une Page Facebook et, s'il existe, le compte
-    Instagram professionnel relié à cette Page. Les jetons sont chiffrés."""
+    """Liaisons d'une marque avec Meta. Par Facebook : une Page et, s'il existe, le compte
+    Instagram professionnel relié à cette Page. Par Instagram : le compte lui-même, sans
+    Page (colonnes `ig_*`). Les jetons sont chiffrés."""
 
     __tablename__ = "social_accounts"
 
@@ -19,7 +20,7 @@ class SocialAccount(Base):
     brand_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE"), unique=True, index=True
     )
-    user_token: Mapped[str] = mapped_column(Text)  # chiffré
+    user_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # chiffré
     token_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -28,6 +29,13 @@ class SocialAccount(Base):
     page_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # chiffré
     instagram_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     instagram_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Connexion directe avec Instagram.
+    ig_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ig_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ig_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # chiffré
+    ig_token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = created_at_column()
 
 

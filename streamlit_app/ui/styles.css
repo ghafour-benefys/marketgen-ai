@@ -1169,3 +1169,10 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
 .mg-social-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .mg-social-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
 .mg-social-title { font-weight: 700; color: #0F172A; font-size: 1.05rem; }
+.mg-social-intro { color: #334155; margin: 0 0 .75rem; }
+.mg-social-head { display: flex; align-items: center; gap: .8rem; margin-bottom: .6rem; }
+.mg-social-logo { width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; color: #FFFFFF; font-size: 1.35rem; flex: none; }
+.mg-social-instagram { background: linear-gradient(45deg, #F9CE34 0%, #EE2A7B 50%, #6228D7 100%); }
+.mg-social-facebook { background: #1877F2; }
+.mg-social-account { font-weight: 600; color: #0F172A; margin-top: .45rem; }
+.st-key-social_instagram, .st-key-social_facebook { background: #FFFFFF; border-radius: 14px; }

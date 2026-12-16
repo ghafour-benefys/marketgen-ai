@@ -1,5 +1,5 @@
-"""Réseaux : relier la marque à une Page Facebook et à son compte Instagram, pour publier
-un contenu directement depuis le Studio ou la Bibliothèque."""
+"""Réseaux : relier la marque à son compte Instagram (connexion directe) et à sa Page
+Facebook, pour publier un contenu directement depuis le Studio ou la Bibliothèque."""
 
 from datetime import datetime
 from html import escape
@@ -13,13 +13,13 @@ from ui import shell
 ctx = shell.setup_page("Réseaux")
 ui.page_header(
     "Réseaux",
-    "Reliez votre Page Facebook et votre compte Instagram pour publier vos contenus "
-    "directement.",
+    "Connectez-vous avec votre compte Instagram ou Facebook : la marque est reliée et vos "
+    "contenus se publient directement.",
     icon_name="share",
 )
 
 # --------------------------------------------------------------------------- #
-# Retour de la connexion Facebook (?code=…&state=…)
+# Retour de la connexion Instagram ou Facebook (?code=…&state=…)
 # --------------------------------------------------------------------------- #
 params = st.query_params
 if "code" in params and "state" in params:
@@ -33,7 +33,7 @@ if "code" in params and "state" in params:
 elif "error" in params:
     reason = params.get("error_description") or params.get("error") or ""
     st.query_params.clear()
-    api.show_error(f"La connexion à Facebook a été annulée ou refusée. {reason}".strip())
+    api.show_error(f"La connexion a été annulée ou refusée. {reason}".strip())
 
 brand = ctx.active_brand
 if brand is None:
@@ -52,120 +52,168 @@ status = shell.call(api.social_status, brand["id"])
 if not status:
     st.stop()
 
-# --------------------------------------------------------------------------- #
-# Application Meta absente
-# --------------------------------------------------------------------------- #
-if not status["configured"]:
-    st.info(
-        "La publication directe n'est pas encore activée sur ce serveur.",
-        icon=":material/info:",
-    )
-    ui.render(
-        """
-        <div class="mg-social-help">
-            <p><strong>Pour l'activer, l'administrateur doit :</strong></p>
-            <ol>
-                <li>créer une application sur developers.facebook.com (type « Business ») et y
-                ajouter le produit « Facebook Login » ;</li>
-                <li>déclarer l'adresse de retour de cette page dans les « URI de redirection
-                OAuth valides » de l'application ;</li>
-                <li>renseigner <code>META_APP_ID</code>, <code>META_APP_SECRET</code> et
-                <code>META_REDIRECT_URI</code> dans <code>.env</code>, puis redémarrer.</li>
-            </ol>
-            <p>Instagram exige en plus une adresse publique (<code>PUBLIC_API_URL</code>) :
-            il télécharge l'image depuis Internet.</p>
-        </div>
-        """
-    )
-    st.stop()
+
+def _date(value: str | None) -> str:
+    return datetime.fromisoformat(value).strftime("%d/%m/%Y") if value else ""
 
 
-def _state_card(title: str, icon_name: str, state: dict) -> str:
+def _head(network: str, title: str, subtitle: str, state: dict, linked: bool) -> None:
     if state["available"]:
-        body = f"{ui.badge('Prêt à publier', 'vert')}<div>{escape(state['account'] or '')}</div>"
+        badge = ui.badge("Prêt à publier", "vert")
+    elif linked:
+        badge = ui.badge("Relié — publication indisponible", "orange")
     else:
-        account = f"<div>{escape(state['account'])}</div>" if state.get("account") else ""
-        body = (
-            f"{ui.badge('Indisponible', 'gris')}{account}"
-            f'<p class="mg-muted">{escape(state["reason"] or "")}</p>'
-        )
-    return (
-        f'<div class="mg-social-card"><div class="mg-social-title">{ui.icon(icon_name)} '
-        f"{title}</div>{body}</div>"
-    )
-
-
-# --------------------------------------------------------------------------- #
-# Compte non relié
-# --------------------------------------------------------------------------- #
-if not status["connected"]:
+        badge = ui.badge("Non relié", "gris")
+    account = ""
+    if linked and state.get("account"):
+        prefix = "@" if network == "instagram" else ""
+        account = f'<div class="mg-social-account">{prefix}{escape(state["account"])}</div>'
+    reason = ""
+    if linked and not state["available"] and state.get("reason"):
+        reason = f'<p class="mg-muted">{escape(state["reason"])}</p>'
     ui.render(
         f"""
+        <div class="mg-social-head">
+            <span class="mg-social-logo mg-social-{network}">{ui.icon(network)}</span>
+            <div><div class="mg-social-title">{title}</div>
+            <div class="mg-muted">{subtitle}</div></div>
+        </div>
+        {badge}{account}{reason}
+        """
+    )
+
+
+def _login(network: str, label: str, configured: bool, icon: str = ":material/login:") -> None:
+    """Bouton de connexion ; grisé tant que le serveur n'a pas l'application du réseau."""
+    url = shell.call(api.social_connect_url, brand["id"], network) if configured else None
+    if url:
+        st.link_button(label, url, type="primary", icon=icon, width="stretch")
+    else:
+        st.button(label, disabled=True, icon=icon, width="stretch", key=f"login_off_{network}")
+        ui.muted("Connexion pas encore activée sur ce serveur : voir « Activer » plus bas.")
+
+
+def _unlink(network: str, label: str) -> None:
+    if st.button(label, type="tertiary", icon=":material/link_off:", key=f"unlink_{network}"):
+        shell.call(api.social_disconnect, brand["id"], network)
+        shell.flash("Compte délié.")
+        st.rerun()
+
+
+ui.render(
+    f'<p class="mg-social-intro">Comptes reliés à la marque '
+    f"<strong>{escape(brand['name'])}</strong></p>"
+)
+left, right = st.columns(2, gap="medium")
+
+# --------------------------------------------------------------------------- #
+# Instagram : connexion directe avec le compte
+# --------------------------------------------------------------------------- #
+with left, st.container(border=True, key="social_instagram"):
+    direct = status["instagram_connected"]
+    through_page = not direct and bool(status["instagram"].get("account"))
+    _head(
+        "instagram",
+        "Instagram",
+        "Compte professionnel (Business ou Créateur)",
+        status["instagram"],
+        direct or through_page,
+    )
+    if direct:
+        if status.get("instagram_token_expires_at"):
+            ui.muted(
+                f"Autorisation valable jusqu'au {_date(status['instagram_token_expires_at'])}, "
+                "prolongée automatiquement à chaque publication."
+            )
+        _login("instagram", "Changer de compte Instagram", True, ":material/sync:")
+        _unlink("instagram", "Délier Instagram")
+    else:
+        if through_page:
+            ui.muted("Compte relié par l'intermédiaire de la Page Facebook.")
+        else:
+            ui.muted(
+                "Vous vous identifiez sur instagram.com, vous acceptez la publication, et le "
+                "compte est relié à cette marque. MarketGen AI ne voit jamais votre mot de passe."
+            )
+        _login("instagram", "Se connecter avec Instagram", status["instagram_configured"])
+
+# --------------------------------------------------------------------------- #
+# Facebook : connexion, puis choix de la Page
+# --------------------------------------------------------------------------- #
+with right, st.container(border=True, key="social_facebook"):
+    linked = status["facebook_connected"]
+    _head("facebook", "Facebook", "Page dont vous êtes administrateur", status["facebook"], linked)
+    if linked and status["pages"]:
+        options = {page["id"]: page for page in status["pages"]}
+        chosen = st.radio(
+            "Page à utiliser pour cette marque",
+            list(options),
+            format_func=lambda page_id: options[page_id]["name"]
+            + (
+                f" — Instagram @{options[page_id]['instagram_username']}"
+                if options[page_id].get("instagram_username")
+                else ""
+            ),
+        )
+        if st.button("Utiliser cette Page", type="primary", width="stretch") and shell.call(
+            api.social_choose_page, brand["id"], chosen
+        ):
+            shell.flash("Page enregistrée.")
+            st.rerun()
+    if linked:
+        if status.get("token_expires_at"):
+            ui.muted(
+                f"Autorisation valable jusqu'au {_date(status['token_expires_at'])} environ ; "
+                "reconnectez le compte après cette date."
+            )
+        _login("facebook", "Reconnecter ou changer de Page", True, ":material/sync:")
+        _unlink("facebook", "Délier Facebook")
+    else:
+        ui.muted(
+            "Vous vous identifiez sur facebook.com et vous cochez la Page de cette marque. "
+            "Un compte Instagram relié à cette Page est repris automatiquement."
+        )
+        _login("facebook", "Se connecter avec Facebook", status["facebook_configured"])
+
+if status["connected"]:
+    ui.muted(
+        "Pour publier : ouvrez un contenu Instagram ou Facebook dans le Studio ou la "
+        "Bibliothèque, puis cliquez sur « Publier »."
+    )
+
+# --------------------------------------------------------------------------- #
+# Activation par l'administrateur du serveur
+# --------------------------------------------------------------------------- #
+missing = not (status["instagram_configured"] and status["facebook_configured"])
+with st.expander("Activer la connexion sur ce serveur (administrateur)", expanded=False):
+    ui.render(
+        """
         <div class="mg-social-help">
-            <p><strong>{escape(brand["name"])}</strong> n'est reliée à aucun compte.</p>
-            <ul>
-                <li>Vous devez être administrateur de la Page Facebook.</li>
-                <li>Pour Instagram, le compte doit être professionnel et relié à cette Page.</li>
-                <li>Facebook vous demandera quelles Pages autoriser : cochez celle de cette
-                marque.</li>
-            </ul>
+            <p>Instagram et Facebook n'acceptent une connexion que depuis une application
+            déclarée chez Meta. C'est une étape unique, faite par l'administrateur ; ensuite
+            chaque utilisateur se connecte d'un clic.</p>
+            <ol>
+                <li>Créer une application sur developers.facebook.com (type « Business »).</li>
+                <li><strong>Instagram</strong> : rubrique Instagram → « API setup with Instagram
+                login » → « Business login settings ». Y déclarer l'adresse de cette page comme
+                adresse de retour, puis copier l'« Instagram App ID » et l'« Instagram app
+                secret » dans <code>INSTAGRAM_APP_ID</code>, <code>INSTAGRAM_APP_SECRET</code> et
+                <code>INSTAGRAM_REDIRECT_URI</code> du fichier <code>.env</code>.</li>
+                <li><strong>Facebook</strong> : ajouter le produit « Facebook Login », déclarer la
+                même adresse de retour, puis renseigner <code>META_APP_ID</code>,
+                <code>META_APP_SECRET</code> et <code>META_REDIRECT_URI</code>.</li>
+                <li>Redémarrer le serveur.</li>
+            </ol>
+            <p>Instagram télécharge l'image depuis Internet : la publication Instagram exige
+            en plus une adresse publique (<code>PUBLIC_API_URL</code>), donc un serveur en
+            ligne. Tant que l'application Meta est en mode développement, seuls ses
+            administrateurs et testeurs peuvent se connecter.</p>
         </div>
         """
     )
-    url = shell.call(api.social_connect_url, brand["id"])
-    if url:
-        st.link_button(
-            "Connecter Facebook et Instagram", url, type="primary", icon=":material/link:"
-        )
-    st.stop()
-
-# --------------------------------------------------------------------------- #
-# Choix de la Page
-# --------------------------------------------------------------------------- #
-if status["pages"]:
-    st.info("Plusieurs Pages sont autorisées : choisissez celle de cette marque.")
-    options = {page["id"]: page for page in status["pages"]}
-    chosen = st.radio(
-        "Page à utiliser",
-        list(options),
-        format_func=lambda page_id: options[page_id]["name"]
-        + (
-            f" — Instagram @{options[page_id]['instagram_username']}"
-            if options[page_id].get("instagram_username")
-            else " — sans compte Instagram relié"
-        ),
+if missing and not status["connected"]:
+    st.info(
+        "Les boutons grisés attendent l'activation ci-dessus. Aucun identifiant Instagram ou "
+        "Facebook n'est jamais saisi dans MarketGen AI.",
+        icon=":material/info:",
     )
-    if st.button("Utiliser cette Page", type="primary") and shell.call(
-        api.social_choose_page, brand["id"], chosen
-    ):
-        shell.flash("Page enregistrée.")
-        st.rerun()
-
-# --------------------------------------------------------------------------- #
-# Compte relié
-# --------------------------------------------------------------------------- #
-ui.render(
-    '<div class="mg-social-grid">'
-    + _state_card("Facebook", "facebook", status["facebook"])
-    + _state_card("Instagram", "instagram", status["instagram"])
-    + "</div>"
-)
-if status.get("token_expires_at"):
-    expires = datetime.fromisoformat(status["token_expires_at"])
-    ui.muted(
-        f"Autorisation valable jusqu'au {expires.strftime('%d/%m/%Y')} environ ; "
-        "reconnectez le compte après cette date."
-    )
-ui.muted(
-    "Pour publier : ouvrez un contenu Facebook ou Instagram dans le Studio ou la "
-    "Bibliothèque, puis cliquez sur « Publier »."
-)
-
-with st.container(key="social_actions", horizontal=True):
-    url = shell.call(api.social_connect_url, brand["id"])
-    if url:
-        st.link_button("Reconnecter ou changer de Page", url, icon=":material/sync:")
-    if st.button("Délier le compte", type="tertiary", icon=":material/link_off:"):
-        shell.call(api.social_disconnect, brand["id"])
-        shell.flash("Compte délié. Les autorisations données à l'application ont été retirées.")
-        st.rerun()

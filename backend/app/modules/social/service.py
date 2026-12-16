@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import hashlib
+import io
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,7 @@ from typing import Annotated
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Depends
 from jose import JWTError, jwt
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +23,7 @@ from app.core.planned_models import CalendarEntry
 from app.modules.content import images as content_images
 from app.modules.content.models import Brief, Content, ContentImage
 from app.modules.content.schemas import ContentRead
-from app.modules.social.meta import MetaClient, Page, SocialError
+from app.modules.social.meta import InstagramClient, MetaClient, Page, SocialError
 from app.modules.social.models import Publication, SocialAccount
 from app.modules.social.schemas import NetworkState, PageOption, SocialStatus
 
@@ -31,9 +33,20 @@ PUBLISHABLE = ("facebook", "instagram")
 STATE_MINUTES = 15
 IMAGE_LINK_MINUTES = 20
 
+REFRESH_BEFORE = timedelta(days=20)  # jeton Instagram prolongé à l'approche de l'échéance
+
 NOT_CONFIGURED = (
     "La publication directe n'est pas activée : renseignez META_APP_ID, META_APP_SECRET et "
     "META_REDIRECT_URI dans .env."
+)
+INSTAGRAM_NOT_CONFIGURED = (
+    "La connexion avec Instagram n'est pas activée : renseignez INSTAGRAM_APP_ID, "
+    "INSTAGRAM_APP_SECRET et INSTAGRAM_REDIRECT_URI dans .env (ou META_APP_ID, "
+    "META_APP_SECRET et META_REDIRECT_URI pour passer par une Page Facebook)."
+)
+NO_PUBLIC_ADDRESS = (
+    "Instagram télécharge l'image depuis Internet : la publication exige une adresse "
+    "publique (PUBLIC_API_URL), donc un serveur en ligne."
 )
 
 
@@ -64,9 +77,33 @@ def get_meta_client() -> MetaClient | None:
 Meta = Annotated[MetaClient | None, Depends(get_meta_client)]
 
 
-def _require(client: MetaClient | None) -> MetaClient:
+@lru_cache
+def _cached_instagram() -> InstagramClient | None:
+    settings = get_settings()
+    if not (
+        settings.instagram_app_id
+        and settings.instagram_app_secret
+        and settings.instagram_redirect_uri
+    ):
+        return None
+    return InstagramClient(
+        app_id=settings.instagram_app_id,
+        app_secret=settings.instagram_app_secret,
+        redirect_uri=settings.instagram_redirect_uri,
+        version=settings.meta_graph_version,
+    )
+
+
+def get_instagram_client() -> InstagramClient | None:
+    return _cached_instagram()
+
+
+Insta = Annotated[InstagramClient | None, Depends(get_instagram_client)]
+
+
+def _require(client, message: str = NOT_CONFIGURED):
     if client is None:
-        raise SocialError(NOT_CONFIGURED, status_code=503)
+        raise SocialError(message, status_code=503)
     return client
 
 
@@ -99,21 +136,30 @@ def _sign(claims: dict, minutes: int) -> str:
     return jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def _verify(token: str, purpose: str) -> dict:
+def _verify(token: str, *purposes: str) -> dict:
     settings = get_settings()
     try:
         claims = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     except JWTError as error:
         raise SocialError("Lien expiré ou invalide. Recommencez.", status_code=400) from error
-    if claims.get("purpose") != purpose:
+    if claims.get("purpose") not in purposes:
         raise SocialError("Lien expiré ou invalide. Recommencez.", status_code=400)
     return claims
 
 
-def connect_url(client: MetaClient | None, brand_id: uuid.UUID, user_id: uuid.UUID) -> str:
-    state = _sign({"purpose": "social-connect", "brand": str(brand_id), "user": str(user_id)},
-                  STATE_MINUTES)  # fmt: skip
-    return _require(client).login_url(state)
+def connect_url(
+    meta: MetaClient | None,
+    insta: InstagramClient | None,
+    brand_id: uuid.UUID,
+    user_id: uuid.UUID,
+    network: str = "facebook",
+) -> str:
+    """Adresse de connexion : chez Facebook (Page) ou directement chez Instagram."""
+    claims = {"brand": str(brand_id), "user": str(user_id)}
+    if network == "instagram":
+        client = _require(insta, INSTAGRAM_NOT_CONFIGURED)
+        return client.login_url(_sign({**claims, "purpose": "instagram-connect"}, STATE_MINUTES))
+    return _require(meta).login_url(_sign({**claims, "purpose": "social-connect"}, STATE_MINUTES))
 
 
 def image_link(content_id: uuid.UUID) -> str | None:
@@ -123,13 +169,18 @@ def image_link(content_id: uuid.UUID) -> str | None:
         return None
     token = _sign({"purpose": "social-image", "content": str(content_id)}, IMAGE_LINK_MINUTES)
     base = settings.public_api_url.rstrip("/")
-    return f"{base}{settings.api_prefix}/public/images/{token}.png"
+    return f"{base}{settings.api_prefix}/public/images/{token}.jpg"
 
 
 async def public_image(db: AsyncSession, token: str) -> bytes | None:
+    """Image en JPEG : c'est le seul format d'image qu'Instagram accepte."""
     claims = _verify(token, "social-image")
     image = await content_images.get_image(db, uuid.UUID(claims["content"]))
-    return image.data if image else None
+    if image is None:
+        return None
+    output = io.BytesIO()
+    Image.open(io.BytesIO(image.data)).convert("RGB").save(output, "JPEG", quality=92)
+    return output.getvalue()
 
 
 # --------------------------------------------------------------------------- #
@@ -140,41 +191,64 @@ async def get_account(db: AsyncSession, brand_id: uuid.UUID) -> SocialAccount | 
     return rows.scalar_one_or_none()
 
 
+def _off(reason: str, account: str | None = None) -> NetworkState:
+    return NetworkState(available=False, account=account, reason=reason)
+
+
 def _status(
-    client: MetaClient | None, account: SocialAccount | None, pages: list[Page] | None = None
+    meta: MetaClient | None,
+    insta: InstagramClient | None,
+    account: SocialAccount | None,
+    pages: list[Page] | None = None,
 ) -> SocialStatus:
-    configured = client is not None
-    if not configured:
-        off = NetworkState(available=False, reason=NOT_CONFIGURED)
-        return SocialStatus(configured=False, connected=False, facebook=off, instagram=off)
-    if account is None:
-        off = NetworkState(available=False, reason="Aucun compte relié pour cette marque.")
-        return SocialStatus(configured=True, connected=False, facebook=off, instagram=off)
-    if not account.page_id:
-        off = NetworkState(available=False, reason="Choisissez la Page à utiliser.")
-        facebook = instagram = off
+    by_facebook = bool(meta and account and account.user_token)
+    by_instagram = bool(insta and account and account.ig_token)
+    nothing = "Aucun compte relié pour cette marque."
+
+    if meta is None:
+        facebook = _off(NOT_CONFIGURED)
+    elif not by_facebook:
+        facebook = _off(nothing)
+    elif not account.page_id:
+        facebook = _off("Choisissez la Page à utiliser.")
     else:
         facebook = NetworkState(available=True, account=account.page_name)
-        if not account.instagram_id:
-            instagram = NetworkState(
-                available=False,
-                reason="Aucun compte Instagram professionnel n'est relié à cette Page Facebook.",
-            )
-        elif not get_settings().public_api_url:
-            instagram = NetworkState(
-                available=False,
-                account=account.instagram_username,
-                reason="Instagram télécharge l'image depuis Internet : la publication exige "
-                "une adresse publique (PUBLIC_API_URL), donc un serveur en ligne.",
-            )
+
+    # Instagram : la connexion directe d'abord, sinon le compte relié à la Page.
+    username = None
+    if by_instagram:
+        username = account.ig_username or "compte Instagram"
+    elif by_facebook and account.page_id and account.instagram_id:
+        username = account.instagram_username or "compte Instagram"
+    if username:
+        if get_settings().public_api_url:
+            instagram = NetworkState(available=True, account=username)
         else:
-            instagram = NetworkState(available=True, account=account.instagram_username)
+            instagram = _off(NO_PUBLIC_ADDRESS, username)
+    elif meta is None and insta is None:
+        instagram = _off(INSTAGRAM_NOT_CONFIGURED)
+    elif by_facebook and not account.page_id:
+        instagram = _off("Choisissez la Page à utiliser.")
+    elif by_facebook:
+        instagram = _off("Aucun compte Instagram professionnel n'est relié à cette Page Facebook.")
+    else:
+        instagram = _off(nothing)
+
     return SocialStatus(
-        configured=True,
-        connected=True,
-        page_name=account.page_name,
-        instagram_username=account.instagram_username,
-        token_expires_at=account.token_expires_at,
+        configured=meta is not None or insta is not None,
+        connected=by_facebook or by_instagram,
+        facebook_configured=meta is not None,
+        facebook_connected=by_facebook,
+        instagram_configured=insta is not None,
+        instagram_connected=by_instagram,
+        instagram_token_expires_at=account.ig_token_expires_at if by_instagram else None,
+        page_name=account.page_name if by_facebook else None,
+        instagram_username=(
+            account.ig_username
+            if by_instagram
+            else account.instagram_username if by_facebook else None
+        ),
+        token_expires_at=account.token_expires_at if by_facebook else None,
         pages=[
             PageOption(id=page.id, name=page.name, instagram_username=page.instagram_username)
             for page in pages or []
@@ -192,29 +266,58 @@ def _select(account: SocialAccount, page: Page) -> None:
     account.instagram_username = page.instagram_username
 
 
+def _expiry(expires_in: int | None) -> datetime | None:
+    return datetime.now(UTC) + timedelta(seconds=int(expires_in)) if expires_in else None
+
+
+async def _account_for(db: AsyncSession, brand_id: uuid.UUID) -> SocialAccount:
+    account = await get_account(db, brand_id)
+    if account is None:
+        account = SocialAccount(brand_id=brand_id)
+        db.add(account)
+    return account
+
+
 async def read_status(
-    db: AsyncSession, client: MetaClient | None, brand_id: uuid.UUID
+    db: AsyncSession, meta: MetaClient | None, insta: InstagramClient | None, brand_id: uuid.UUID
 ) -> SocialStatus:
     account = await get_account(db, brand_id)
     pages = None
-    if client is not None and account is not None and not account.page_id:
-        pages = await client.pages(decrypt(account.user_token))
-    return _status(client, account, pages)
+    if meta is not None and account is not None and account.user_token and not account.page_id:
+        pages = await meta.pages(decrypt(account.user_token))
+    return _status(meta, insta, account, pages)
 
 
 async def finish_connection(
-    db: AsyncSession, client: MetaClient | None, user_id: uuid.UUID, code: str, state: str
+    db: AsyncSession,
+    meta: MetaClient | None,
+    insta: InstagramClient | None,
+    user_id: uuid.UUID,
+    code: str,
+    state: str,
 ) -> tuple[uuid.UUID, SocialStatus]:
-    """Retour de Facebook : vérifie l'origine, échange le code et enregistre la liaison."""
+    """Retour de Facebook ou d'Instagram : vérifie l'origine, échange le code et enregistre
+    la liaison. L'état signé dit de quel réseau revient l'utilisateur."""
     from app.modules.brands import service as brands_service
 
-    client = _require(client)
-    claims = _verify(state, "social-connect")
+    claims = _verify(state, "social-connect", "instagram-connect")
+    direct = claims["purpose"] == "instagram-connect"
+    client = _require(insta, INSTAGRAM_NOT_CONFIGURED) if direct else _require(meta)
     if claims.get("user") != str(user_id):
         raise SocialError("Cette connexion a été lancée depuis un autre compte.", status_code=403)
     brand_id = uuid.UUID(claims["brand"])
     if await brands_service.get_brand(db, brand_id, user_id) is None:
         raise SocialError("Marque introuvable.", status_code=404)
+
+    if direct:
+        login = await client.login(code)
+        account = await _account_for(db, brand_id)
+        account.ig_user_id = login.user_id
+        account.ig_username = login.username
+        account.ig_token = encrypt(login.token)
+        account.ig_token_expires_at = _expiry(login.expires_in)
+        await db.commit()
+        return brand_id, _status(meta, insta, account)
 
     token, expires_in = await client.exchange_code(code)
     pages = await client.pages(token)
@@ -224,47 +327,75 @@ async def finish_connection(
             "(un compte Instagram doit être professionnel et relié à cette Page).",
             status_code=409,
         )
-    account = await get_account(db, brand_id)
-    if account is None:
-        account = SocialAccount(brand_id=brand_id, user_token="")
-        db.add(account)
+    account = await _account_for(db, brand_id)
     account.user_token = encrypt(token)
-    account.token_expires_at = (
-        datetime.now(UTC) + timedelta(seconds=int(expires_in)) if expires_in else None
-    )
+    account.token_expires_at = _expiry(expires_in)
     account.page_id = account.page_name = account.page_token = None
     account.instagram_id = account.instagram_username = None
     if len(pages) == 1:
         _select(account, pages[0])
     await db.commit()
-    return brand_id, _status(client, account, pages if len(pages) > 1 else None)
+    return brand_id, _status(meta, insta, account, pages if len(pages) > 1 else None)
 
 
 async def choose_page(
-    db: AsyncSession, client: MetaClient | None, brand_id: uuid.UUID, page_id: str
+    db: AsyncSession,
+    meta: MetaClient | None,
+    insta: InstagramClient | None,
+    brand_id: uuid.UUID,
+    page_id: str,
 ) -> SocialStatus:
-    client = _require(client)
+    meta = _require(meta)
     account = await get_account(db, brand_id)
-    if account is None:
+    if account is None or not account.user_token:
         raise SocialError("Aucun compte relié pour cette marque.", status_code=409)
-    pages = await client.pages(decrypt(account.user_token))
+    pages = await meta.pages(decrypt(account.user_token))
     page = next((item for item in pages if item.id == page_id), None)
     if page is None:
         raise SocialError("Cette Page n'est pas dans la liste autorisée.", status_code=404)
     _select(account, page)
     await db.commit()
-    return _status(client, account)
+    return _status(meta, insta, account)
 
 
-async def disconnect(db: AsyncSession, client: MetaClient | None, brand_id: uuid.UUID) -> None:
+async def disconnect(
+    db: AsyncSession, meta: MetaClient | None, brand_id: uuid.UUID, network: str | None = None
+) -> None:
+    """Délie un réseau, ou les deux. Côté Facebook, les autorisations données à
+    l'application sont retirées ; côté Instagram, le jeton est oublié ici."""
     account = await get_account(db, brand_id)
     if account is None:
         return
-    if client is not None:
-        with contextlib.suppress(SocialError):  # liaison illisible : on la supprime quand même
-            await client.revoke(decrypt(account.user_token))
-    await db.delete(account)
+    if network in (None, "facebook") and account.user_token:
+        if meta is not None:
+            with contextlib.suppress(SocialError):  # liaison illisible : on l'oublie quand même
+                await meta.revoke(decrypt(account.user_token))
+        account.user_token = account.token_expires_at = None
+        account.page_id = account.page_name = account.page_token = None
+        account.instagram_id = account.instagram_username = None
+    if network in (None, "instagram"):
+        account.ig_user_id = account.ig_username = None
+        account.ig_token = account.ig_token_expires_at = None
+    if not account.user_token and not account.ig_token:
+        await db.delete(account)
     await db.commit()
+
+
+async def _instagram_token(
+    db: AsyncSession, insta: InstagramClient, account: SocialAccount
+) -> str:
+    """Jeton Instagram en clair, prolongé de 60 jours quand l'échéance approche."""
+    token = decrypt(account.ig_token)
+    expires = account.ig_token_expires_at
+    if expires and expires - datetime.now(UTC) < REFRESH_BEFORE:
+        try:
+            token, expires_in = await insta.refresh(token)
+        except SocialError:
+            return token  # la publication dira elle-même si le jeton n'est plus valable
+        account.ig_token = encrypt(token)
+        account.ig_token_expires_at = _expiry(expires_in)
+        await db.flush()
+    return token
 
 
 # --------------------------------------------------------------------------- #
@@ -292,14 +423,14 @@ async def list_publications(db: AsyncSession, content_id: uuid.UUID) -> list[Pub
 
 async def publish(
     db: AsyncSession,
-    client: MetaClient | None,
+    meta: MetaClient | None,
+    insta: InstagramClient | None,
     content: Content,
     brief: Brief,
     read: ContentRead,
     *,
     confirm_warnings: bool,
 ) -> Publication:
-    client = _require(client)
     platform = content.platform
     if platform not in PUBLISHABLE:
         raise SocialError(
@@ -307,8 +438,11 @@ async def publish(
         )
     if (read.version.fact_checks or read.version.warnings) and not confirm_warnings:
         raise WarningsNotConfirmedError
+    if meta is None and insta is None:
+        _require(None, NOT_CONFIGURED if platform == "facebook" else INSTAGRAM_NOT_CONFIGURED)
     account = await get_account(db, brief.brand_id)
-    state = getattr(_status(client, account), platform)
+    status = _status(meta, insta, account)
+    state = getattr(status, platform)
     if not state.available:
         raise SocialError(state.reason or "Publication impossible.", status_code=409)
 
@@ -320,18 +454,21 @@ async def publish(
             "Instagram exige une image : créez d'abord l'image de ce contenu.", status_code=409
         )
     text = caption(read)
-    page_token = decrypt(account.page_token)
     publication = Publication(
         content_id=content.id, version_id=read.version.id, platform=platform, status="failed"
     )
     try:
         if platform == "facebook":
-            done = await client.publish_facebook(
-                account.page_id, page_token, text, image.data if image else None
-            )
+            done = await meta.publish_facebook(
+                account.page_id, decrypt(account.page_token), text,
+                image.data if image else None,
+            )  # fmt: skip
+        elif status.instagram_connected:
+            token = await _instagram_token(db, insta, account)
+            done = await insta.publish(account.ig_user_id, token, text, image_link(content.id))
         else:
-            done = await client.publish_instagram(
-                account.instagram_id, page_token, text, image_link(content.id)
+            done = await meta.publish_instagram(
+                account.instagram_id, decrypt(account.page_token), text, image_link(content.id)
             )
     except SocialError as error:
         publication.error = error.message

@@ -19,8 +19,15 @@ class NetworkState(BaseModel):
 
 
 class SocialStatus(BaseModel):
-    configured: bool  # l'application Meta est renseignée dans .env
-    connected: bool
+    configured: bool  # au moins une des deux connexions est renseignée dans .env
+    connected: bool  # au moins un compte est relié
+    # Connexion par Facebook (Page, et compte Instagram relié à la Page).
+    facebook_configured: bool = False
+    facebook_connected: bool = False
+    # Connexion directe avec Instagram (sans Page).
+    instagram_configured: bool = False
+    instagram_connected: bool = False
+    instagram_token_expires_at: datetime | None = None
     page_name: str | None = None
     instagram_username: str | None = None
     token_expires_at: datetime | None = None
