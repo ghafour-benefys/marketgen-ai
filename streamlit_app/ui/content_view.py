@@ -277,6 +277,31 @@ def _history(content: dict[str, Any]) -> None:
     ui.render(f'<div class="mg-versions">{"".join(blocks)}</div>')
 
 
+EXPORT_FORMATS = (("pdf", "PDF", "application/pdf"), ("txt", "Texte (TXT)", "text/plain"))
+
+
+def _export_panel(content: dict[str, Any], scope: str) -> None:
+    """Téléchargement du contenu en PDF ou en texte brut."""
+    content_id, version_id = content["id"], content["version"]["id"]
+    with st.container(key=f"exportpanel_{scope}_{content_id}", horizontal=True):
+        for file_format, label, mime in EXPORT_FORMATS:
+            # Gardé en mémoire par version : pas de nouvel appel à chaque affichage.
+            cache_key = f"export_{version_id}_{file_format}_{content.get('has_image')}"
+            if cache_key not in st.session_state:
+                data = shell.call(api.export_content, content_id, file_format)
+                if not data:
+                    return
+                st.session_state[cache_key] = data
+            st.download_button(
+                f"Télécharger en {label}",
+                data=st.session_state[cache_key],
+                file_name=f"post-{content['platform']}-{content_id[:8]}.{file_format}",
+                mime=mime,
+                key=f"exportdl_{scope}_{content_id}_{file_format}",
+                icon=":material/download:",
+            )
+
+
 def _plan_panel(content: dict[str, Any], scope: str) -> None:
     """Planifie ce contenu dans le calendrier (créé en brouillon, à valider ensuite)."""
     content_id = content["id"]
@@ -487,6 +512,12 @@ def variant_card(
                 _toggle("plan", content_id)
                 st.rerun()
             if st.button(
+                "Exporter", key=f"exportbtn_{scope}_{content_id}", type="tertiary",
+                icon=":material/download:",
+            ):  # fmt: skip
+                _toggle("export", content_id)
+                st.rerun()
+            if st.button(
                 f"Historique ({content['version_count']})", key=f"hist_{scope}_{content_id}",
                 type="tertiary", icon=":material/history:",
             ):  # fmt: skip
@@ -508,6 +539,8 @@ def variant_card(
             _history(content)
         elif panel == "image":
             _image_panel(content, scope)
+        elif panel == "export":
+            _export_panel(content, scope)
         elif panel == "plan":
             _plan_panel(content, scope)
         elif panel == "keywords":

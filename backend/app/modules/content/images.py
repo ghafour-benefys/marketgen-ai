@@ -47,6 +47,18 @@ async def get_image(db: AsyncSession, content_id: uuid.UUID) -> ContentImage | N
     return rows.scalar_one_or_none()
 
 
+async def load_images(db: AsyncSession, content_ids: list[uuid.UUID]) -> dict[uuid.UUID, bytes]:
+    """Visuels existants des contenus demandés (pour l'export PDF)."""
+    if not content_ids:
+        return {}
+    rows = await db.execute(
+        select(ContentImage.content_id, ContentImage.data).where(
+            ContentImage.content_id.in_(content_ids)
+        )
+    )
+    return {content_id: data for content_id, data in rows.all()}
+
+
 def image_read(image: ContentImage, content: Content, note: str | None = None) -> ImageRead:
     return ImageRead(
         content_id=image.content_id,

@@ -64,6 +64,40 @@ if not contents:
         key="library_no_match",
     )
 
+if contents:
+    with st.expander("Exporter ces contenus (PDF ou texte)", icon=":material/download:"):
+        ui.muted(
+            "Un seul fichier, rangé par réseau puis par angle, avec les avertissements "
+            "« À vérifier avant publication ». Le PDF inclut les images déjà créées."
+        )
+        signature = (brand["id"], platform, query.strip(), len(contents))
+        if st.session_state.get("library_export_for") != signature:
+            st.session_state.pop("library_export", None)
+        if st.button("Préparer l'export", key="library_export_prepare", icon=":material/draft:"):
+            with st.spinner("Préparation des fichiers…"):
+                files = {
+                    file_format: shell.call(
+                        lambda fmt=file_format: api.export_contents(
+                            brand["id"], fmt, platform, query
+                        )
+                    )
+                    for file_format in ("pdf", "txt")
+                }
+            if all(files.values()):
+                st.session_state["library_export"] = files
+                st.session_state["library_export_for"] = signature
+        files = st.session_state.get("library_export")
+        if files:
+            with st.container(key="library_export_files", horizontal=True):
+                st.download_button(
+                    "Télécharger en PDF", data=files["pdf"], file_name="contenus.pdf",
+                    mime="application/pdf", key="library_export_pdf", icon=":material/download:",
+                )  # fmt: skip
+                st.download_button(
+                    "Télécharger en texte (TXT)", data=files["txt"], file_name="contenus.txt",
+                    mime="text/plain", key="library_export_txt", icon=":material/download:",
+                )  # fmt: skip
+
 with st.container(key="grid_library"):
     for start in range(0, len(contents), 2):
         for column, content in zip(st.columns(2), contents[start : start + 2], strict=False):

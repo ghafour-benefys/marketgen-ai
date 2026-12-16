@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     cloudflare_image_steps: int = 4
     image_timeout_seconds: float = 40.0
 
+    # Fuseau horaire des dates affichées dans les exports (nom IANA).
+    app_timezone: str = "Africa/Casablanca"
+
     llm_provider_order: str = "groq,gemini,openrouter"
     llm_attempt_timeout_seconds: float = 40.0
     llm_timeout_seconds: float = 120.0

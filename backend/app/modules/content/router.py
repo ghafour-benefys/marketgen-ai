@@ -1,14 +1,17 @@
 import uuid
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.ai.gateway import Gateway
 from app.ai.quota import AIQuota
+from app.core.config import get_settings
 from app.core.database import DbSession
 from app.modules.auth.service import CurrentUser
 from app.modules.brands.service import CurrentBrand
-from app.modules.content import images, service
+from app.modules.content import export, images, service
 from app.modules.content.schemas import (
     BriefCreate,
     BriefRead,
@@ -156,3 +159,55 @@ async def download_image(owned: OwnedContent, db: DbSession):
         media_type="image/png",
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+# --------------------------------------------------------------------------- #
+# Export PDF / TXT
+# --------------------------------------------------------------------------- #
+ExportFormat = Annotated[Literal["pdf", "txt"], Query(alias="format")]
+
+
+async def _export(db, brand, contents, file_format: str, name: str) -> Response:
+    """Fichier téléchargeable des contenus, rangés par réseau puis par angle."""
+    try:
+        zone = ZoneInfo(get_settings().app_timezone)
+    except Exception:  # fuseau inconnu ou base tz absente : heure UTC
+        zone = UTC
+    now = datetime.now(zone)
+    if file_format == "txt":
+        body: bytes = export.export_txt(brand.name, contents, now).encode("utf-8")
+        media_type = "text/plain; charset=utf-8"
+    else:
+        pictures = await images.load_images(db, [content.id for content in contents])
+        body = export.export_pdf(brand.name, contents, now, pictures)
+        media_type = "application/pdf"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}.{file_format}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get("/contents/{content_id}/export", response_class=Response)
+async def export_content(owned: OwnedContent, db: DbSession, file_format: ExportFormat = "pdf"):
+    content, brief, brand = owned
+    read = await service.read_content(db, content, brief)
+    return await _export(db, brand, [read], file_format, f"contenu-{content.platform}")
+
+
+@router.get("/brands/{brand_id}/contents/export", response_class=Response)
+async def export_contents(
+    brand: CurrentBrand,
+    db: DbSession,
+    file_format: ExportFormat = "pdf",
+    platform: Annotated[Platform | None, Query()] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+):
+    """Tous les contenus de la marque (ou ceux du filtre), dans un seul fichier."""
+    contents = await service.list_contents(db, brand.id, platform, q)
+    if not contents:
+        raise _not_found("Aucun contenu à exporter.")
+    return await _export(db, brand, contents, file_format, "contenus")

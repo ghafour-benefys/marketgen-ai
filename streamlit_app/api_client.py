@@ -443,6 +443,27 @@ def delete_calendar_entry(entry_id: str) -> None:
     _request("DELETE", f"/calendar/{entry_id}")
 
 
+def export_content(content_id: str, file_format: str) -> bytes:
+    """Un contenu en PDF ou en texte brut."""
+    return _request(
+        "GET", f"/contents/{content_id}/export", params={"format": file_format}, raw=True
+    )
+
+
+def export_contents(
+    brand_id: str, file_format: str, platform: str | None = None, query: str | None = None
+) -> bytes:
+    """Les contenus d'une marque (ou ceux du filtre) dans un seul fichier."""
+    params = {"format": file_format, "platform": platform, "q": (query or "").strip() or None}
+    return _request(
+        "GET",
+        f"/brands/{brand_id}/contents/export",
+        params={key: value for key, value in params.items() if value},
+        timeout=AI_TIMEOUT,
+        raw=True,
+    )
+
+
 def suggest_keywords(content_id: str) -> dict[str, Any]:
     """Mots-clés et hashtags proposés pour la version courante (M4)."""
     return _request("POST", f"/contents/{content_id}/keywords", timeout=AI_TIMEOUT)
