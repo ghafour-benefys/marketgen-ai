@@ -46,6 +46,7 @@ from app.core.config import get_settings  # noqa: E402
 from app.core.database import Base, get_db, get_session_factory  # noqa: E402
 from app.core.mailer import get_mailer  # noqa: E402
 from app.main import app  # noqa: E402
+from app.modules.social.service import get_meta_client
 from tests.fakes import FakeProvider  # noqa: E402
 
 
@@ -152,6 +153,8 @@ async def client(
     app.dependency_overrides[get_mailer] = lambda: mailbox
     # Aucun service d'image par défaut : les tests qui en veulent un le remplacent.
     app.dependency_overrides[get_image_provider] = lambda: None
+    # Aucune application Meta par défaut : les tests de publication en fournissent une.
+    app.dependency_overrides[get_meta_client] = lambda: None
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http_client:
         yield http_client

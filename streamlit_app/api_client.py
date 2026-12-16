@@ -443,6 +443,42 @@ def delete_calendar_entry(entry_id: str) -> None:
     _request("DELETE", f"/calendar/{entry_id}")
 
 
+# --------------------------------------------------------------------------- #
+# Réseaux sociaux : liaison et publication directe
+# --------------------------------------------------------------------------- #
+def social_status(brand_id: str) -> dict[str, Any]:
+    return _request("GET", f"/brands/{brand_id}/social")
+
+
+def social_connect_url(brand_id: str) -> str:
+    return _request("GET", f"/brands/{brand_id}/social/connect-url")["url"]
+
+
+def social_callback(code: str, state: str) -> dict[str, Any]:
+    return _request("POST", "/social/callback", json={"code": code, "state": state})
+
+
+def social_choose_page(brand_id: str, page_id: str) -> dict[str, Any]:
+    return _request("POST", f"/brands/{brand_id}/social/page", json={"page_id": page_id})
+
+
+def social_disconnect(brand_id: str) -> None:
+    _request("DELETE", f"/brands/{brand_id}/social")
+
+
+def publish_content(content_id: str, confirm_warnings: bool = False) -> dict[str, Any]:
+    return _request(
+        "POST",
+        f"/contents/{content_id}/publish",
+        json={"confirm_warnings": confirm_warnings},
+        timeout=AI_TIMEOUT,
+    )
+
+
+def list_publications(content_id: str) -> list[dict[str, Any]]:
+    return _request("GET", f"/contents/{content_id}/publications")
+
+
 def export_content(content_id: str, file_format: str) -> bytes:
     """Un contenu en PDF ou en texte brut."""
     return _request(

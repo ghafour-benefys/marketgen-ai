@@ -86,6 +86,9 @@ docker compose restart streamlit
 | `LLM_PROVIDER_ORDER` | Ordre de la chaîne de secours, par défaut `groq,gemini,openrouter` |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Facultatif : fond d'ambiance par IA pour les visuels de post (Cloudflare Workers AI). Vides : fond aux couleurs de la marque |
 | `CLOUDFLARE_IMAGE_MODEL` | Modèle d'image, par défaut `@cf/black-forest-labs/flux-1-schnell` |
+| `APP_TIMEZONE` | Fuseau des dates du calendrier et des exports, par défaut `Africa/Casablanca` |
+| `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI` | Facultatif : application Meta pour publier sur Facebook et Instagram. Vides : publication directe désactivée |
+| `PUBLIC_API_URL` | Adresse publique de l'API en HTTPS ; obligatoire pour publier sur Instagram |
 | `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL` | Fournisseur de secours Groq (API compatible OpenAI). Clé vide = ignoré |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL` | Fournisseur de secours OpenRouter (modèle « :free » à choisir). Clé ou modèle vide = ignoré |
 | `AI_DAILY_CALL_LIMIT` | Appels au modèle autorisés par utilisateur sur 24 h glissantes (`100` ; `0` = illimité) |
@@ -244,6 +247,53 @@ format du réseau (Instagram 1080×1350, TikTok 1080×1920, Pinterest 1000×1500
 
 ![Image créée depuis la Bibliothèque](docs/screenshots/visuel/bibliotheque-image.png)
 
+### Mots-clés et hashtags d'un post
+
+Le bouton **Mots-clés** d'un contenu demande au modèle les mots-clés du post et des
+hashtags classés en trois familles (marque, niche, général), sans doublon et plafonnés au
+maximum du réseau (`platform_rules.yaml`). Les propositions sont gardées avec la version,
+passent par le contrôle des faits, et **Appliquer au post** crée une nouvelle version. Les
+e-mails n'ont pas de hashtags.
+
+### Calendrier
+
+Le bouton **Planifier** d'un contenu lui donne une date de publication ; la page
+**Calendrier** montre le mois, les publications et leur répartition par pilier (promotion,
+pédagogie, engagement). Une entrée suit le parcours brouillon → validé → planifié →
+publié : un brouillon ne peut pas être planifié sans validation par une personne. Le
+calendrier ne publie rien tout seul. Les heures sont saisies dans le fuseau `APP_TIMEZONE`.
+
+![Calendrier](docs/screenshots/calendrier.png)
+
+### Export PDF et TXT
+
+**Exporter** télécharge un contenu en PDF ou en texte brut. Dans la Bibliothèque,
+**Exporter ces contenus** produit un seul fichier pour tous les contenus affichés (filtre
+compris), rangés par réseau puis par angle, avec les avertissements « À vérifier avant
+publication ». Le PDF inclut les images déjà créées et met en forme l'arabe de droite à
+gauche.
+
+### Publication directe sur Facebook et Instagram
+
+La page **Réseaux** relie une marque à une Page Facebook et, s'il existe, au compte
+Instagram professionnel relié à cette Page (connexion Facebook, API Graph de Meta). Le
+bouton **Publier** d'un contenu Facebook ou Instagram envoie alors la version courante.
+
+- **Prérequis** : une application Meta (`META_APP_ID`, `META_APP_SECRET`) dont les « URI de
+  redirection OAuth valides » contiennent `META_REDIRECT_URI`. En mode développement, seuls
+  les administrateurs et testeurs de l'application peuvent se connecter ; l'ouvrir à
+  d'autres comptes exige la validation de Meta pour `pages_manage_posts` et
+  `instagram_content_publish`.
+- **Facebook** : texte seul, ou texte et image si l'image du contenu existe.
+- **Instagram** : image obligatoire. Instagram la télécharge depuis Internet, par un lien
+  signé valable 20 minutes : il faut donc `PUBLIC_API_URL`, c'est-à-dire un serveur en ligne.
+- **Garde-fous** : un texte portant des avertissements ne part qu'après confirmation ;
+  chaque envoi, réussi ou refusé, est enregistré ; les jetons Meta sont chiffrés en base et
+  ne sont jamais envoyés au navigateur ; **Délier le compte** retire les autorisations.
+- Une entrée de calendrier « planifiée » passe à « publiée » quand son contenu est publié.
+- **Non essayé avec un vrai compte Meta** : le code suit la documentation de l'API Graph
+  v26.0 et passe ses tests face à un faux serveur.
+
 ### Évaluer la génération
 
 ```bash
@@ -259,7 +309,7 @@ raccourcissement, la durée du brief le plus lent et le coût estimé. Il fait a
 ## Tests et lint
 
 ```bash
-docker compose exec api pytest          # 173 tests
+docker compose exec api pytest          # 200 tests
 docker compose exec api alembic check   # les modèles et les migrations sont alignés
 ruff check .                            # depuis la racine (pip install ruff)
 ```
@@ -336,6 +386,14 @@ scores, recommandations, visuels, calendrier, métriques) restent dans
 | POST | `/contents/{id}/regenerate` | Nouvelle version générée de la même variante |
 | POST | `/contents/{id}/image` | Crée ou refait le visuel du contenu (`background` : `auto` ou `template`) |
 | GET | `/contents/{id}/image` | Visuel en PNG ; `/image/info` pour ses dimensions et son état |
+| POST | `/contents/{id}/keywords` | Mots-clés et hashtags proposés pour la version courante |
+| GET | `/contents/{id}/export?format=pdf` (ou `txt`) | Export d'un contenu ; `/brands/{id}/contents/export` pour la Bibliothèque |
+| GET / POST | `/brands/{id}/calendar` | Entrées du calendrier (`from`, `to`) ; planifier un contenu |
+| PATCH / DELETE | `/calendar/{id}` | Changer la date, le pilier ou le statut ; retirer du calendrier |
+| GET / DELETE | `/brands/{id}/social` | État de la liaison Facebook / Instagram ; délier |
+| GET | `/brands/{id}/social/connect-url` | Adresse de connexion Facebook |
+| POST | `/social/callback`, `/brands/{id}/social/page` | Fin de la connexion ; choix de la Page |
+| POST | `/contents/{id}/publish` | Publie sur Facebook ou Instagram ; `/publications` pour l'historique |
 | PATCH | `/contents/{id}` | Édition manuelle → nouvelle version (`source="manual"`) |
 
 Toute ressource est rattachée à une marque : **404** si elle n'appartient pas à

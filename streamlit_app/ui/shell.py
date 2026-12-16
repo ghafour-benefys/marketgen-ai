@@ -24,6 +24,7 @@ NAV: dict[str, tuple[str, str]] = {
     "Studio": ("magic", "pages/3_Studio.py"),
     "Bibliothèque": ("collection", "pages/4_Bibliotheque.py"),
     "Calendrier": ("calendar3", "pages/7_Calendrier.py"),
+    "Réseaux": ("share", "pages/8_Reseaux.py"),
 }
 
 _NAV_FONT = "Inter, 'Segoe UI', system-ui, -apple-system, sans-serif"

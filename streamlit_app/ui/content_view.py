@@ -277,6 +277,60 @@ def _history(content: dict[str, Any]) -> None:
     ui.render(f'<div class="mg-versions">{"".join(blocks)}</div>')
 
 
+def _publish_panel(content: dict[str, Any], scope: str) -> None:
+    """Publication directe sur Facebook ou Instagram, après relecture et confirmation."""
+    content_id, platform = content["id"], content["platform"]
+    version = content["version"]
+    status = shell.call(api.social_status, content["brand_id"])
+    if not status:
+        return
+    network = status[platform]
+    with st.container(key=f"publishpanel_{scope}_{content_id}"):
+        for item in shell.call(api.list_publications, content_id, default=[])[:3]:
+            if item["status"] == "published":
+                link = f' — <a href="{escape(item["permalink"])}" target="_blank">voir la publication</a>' if item.get("permalink") else ""  # noqa: E501
+                ui.render(
+                    f'<p class="mg-muted">{ui.icon("check-circle")} Publié le '
+                    f'{_date(item["created_at"])}{link}</p>'
+                )
+            else:
+                ui.render(
+                    f'<p class="mg-muted">{ui.icon("x-circle")} Échec le '
+                    f'{_date(item["created_at"])} : {escape(item.get("error") or "")}</p>'
+                )
+        if not network["available"]:
+            st.warning(network["reason"], icon=":material/link_off:")
+            if st.button(
+                "Ouvrir « Réseaux »", key=f"publishlink_{scope}_{content_id}", type="tertiary"
+            ):
+                shell.go("Réseaux")
+            return
+        target = "la Page Facebook" if platform == "facebook" else "le compte Instagram"
+        with_image = "avec son image" if content.get("has_image") else "sans image (texte seul)"
+        ui.muted(
+            f"Publication immédiate sur {target} « {network['account']} », {with_image}. "
+            "Une publication envoyée ne se retire pas depuis MarketGen AI."
+        )
+        risky = bool(version.get("fact_checks") or version.get("warnings"))
+        confirmed = True
+        if risky:
+            confirmed = st.checkbox(
+                "J'ai relu les avertissements « À vérifier avant publication » ci-dessus et je "
+                "publie ce texte tel quel.",
+                key=f"publishconfirm_{scope}_{content_id}",
+            )
+        if st.button(
+            "Publier maintenant", key=f"publishgo_{scope}_{content_id}", type="primary",
+            icon=":material/send:", disabled=not confirmed,
+        ):  # fmt: skip
+            with st.spinner("Envoi de la publication…"):
+                done = shell.call(api.publish_content, content_id, risky)
+            if done:
+                st.session_state[f"panel_{content_id}"] = None
+                shell.flash(f"Publié sur {platform_label(platform)}.")
+                st.rerun()
+
+
 EXPORT_FORMATS = (("pdf", "PDF", "application/pdf"), ("txt", "Texte (TXT)", "text/plain"))
 
 
@@ -511,6 +565,12 @@ def variant_card(
             ):  # fmt: skip
                 _toggle("plan", content_id)
                 st.rerun()
+            if content["platform"] in ("facebook", "instagram") and st.button(
+                "Publier", key=f"publishbtn_{scope}_{content_id}", type="tertiary",
+                icon=":material/send:",
+            ):  # fmt: skip
+                _toggle("publish", content_id)
+                st.rerun()
             if st.button(
                 "Exporter", key=f"exportbtn_{scope}_{content_id}", type="tertiary",
                 icon=":material/download:",
@@ -539,6 +599,8 @@ def variant_card(
             _history(content)
         elif panel == "image":
             _image_panel(content, scope)
+        elif panel == "publish":
+            _publish_panel(content, scope)
         elif panel == "export":
             _export_panel(content, scope)
         elif panel == "plan":

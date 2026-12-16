@@ -90,6 +90,17 @@ class Settings(BaseSettings):
     cloudflare_image_steps: int = 4
     image_timeout_seconds: float = 40.0
 
+    # Publication directe sur Facebook / Instagram : application Meta (facultatif).
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    # Adresse de retour après la connexion Facebook, déclarée dans l'application Meta
+    # (page « Réseaux » de l'interface, ex. http://localhost:8501/Reseaux).
+    meta_redirect_uri: str | None = None
+    meta_graph_version: str = "v26.0"
+    # Adresse publique de cette API (ex. https://api.exemple.com) : Instagram y télécharge
+    # l'image à publier. Vide : publication Instagram désactivée.
+    public_api_url: str | None = None
+
     # Fuseau horaire des dates affichées dans les exports (nom IANA).
     app_timezone: str = "Africa/Casablanca"
 

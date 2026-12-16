@@ -1159,3 +1159,13 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
 .mg-cal-entry-title { font-weight: 600; color: #0F172A; margin-top: .35rem; }
 [class*="st-key-calentry_"] { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 1rem 1.1rem .6rem; margin-bottom: .75rem; }
 .mg-suggestions .mg-variant-sublabel { margin-top: .6rem; }
+
+/* --------------------------------------------------------------------------
+   Réseaux : liaison Facebook / Instagram
+   -------------------------------------------------------------------------- */
+.mg-social-help { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 1rem 1.25rem; margin-bottom: 1rem; color: #334155; }
+.mg-social-help ol, .mg-social-help ul { margin: .25rem 0 .5rem 1.1rem; }
+.mg-social-help li { margin-bottom: .3rem; }
+.mg-social-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.mg-social-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
+.mg-social-title { font-weight: 700; color: #0F172A; font-size: 1.05rem; }

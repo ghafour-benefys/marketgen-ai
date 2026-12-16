@@ -11,6 +11,7 @@ import app.core.planned_models  # noqa: F401
 import app.modules.auth.models  # noqa: F401
 import app.modules.brands.models  # noqa: F401
 import app.modules.content.models  # noqa: F401
+import app.modules.social.models  # noqa: F401
 from app.core.config import get_settings
 from app.core.database import Base
 

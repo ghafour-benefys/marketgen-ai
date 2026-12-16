@@ -12,6 +12,8 @@ from app.modules.auth.router import router as auth_router
 from app.modules.brands.router import router as brands_router
 from app.modules.calendar.router import router as calendar_router
 from app.modules.content.router import router as content_router
+from app.modules.social.meta import SocialError
+from app.modules.social.router import router as social_router
 
 
 @asynccontextmanager
@@ -38,10 +40,15 @@ def create_app() -> FastAPI:
     app.include_router(brands_router, prefix=settings.api_prefix)
     app.include_router(content_router, prefix=settings.api_prefix)
     app.include_router(calendar_router, prefix=settings.api_prefix)
+    app.include_router(social_router, prefix=settings.api_prefix)
 
     @app.exception_handler(AIError)
     async def ai_error_handler(_: Request, error: AIError) -> JSONResponse:
         """Erreurs de la couche IA (fournisseur, délai, sortie invalide) -> message clair."""
+        return JSONResponse(status_code=error.status_code, content={"detail": error.message})
+
+    @app.exception_handler(SocialError)
+    async def social_error_handler(_: Request, error: SocialError) -> JSONResponse:
         return JSONResponse(status_code=error.status_code, content={"detail": error.message})
 
     @app.exception_handler(MailerError)
