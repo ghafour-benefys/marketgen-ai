@@ -31,9 +31,25 @@ if "code" in params and "state" in params:
         shell.flash("Compte relié.")
         st.rerun()
 elif "error" in params:
-    reason = params.get("error_description") or params.get("error") or ""
+    reason = params.get("error_description") or params.get("error_message") or ""
+    details = ", ".join(
+        f"{key} : {params[key]}"
+        for key in ("error", "error_code", "error_reason")
+        if params.get(key)
+    )
     st.query_params.clear()
-    api.show_error(f"La connexion a été annulée ou refusée. {reason}".strip())
+    api.show_error(
+        f"La connexion a été annulée ou refusée par Meta. {reason} ({details})".strip()
+    )
+    if "ermission" in reason:
+        st.info(
+            "Meta refuse les autorisations demandées. Vérifiez dans l'application Meta que "
+            "les autorisations de publication (pages_show_list, pages_read_engagement, "
+            "pages_manage_posts, instagram_basic, instagram_content_publish) sont ajoutées à "
+            "l'application et à sa configuration de connexion, et que vous vous connectez "
+            "avec un compte administrateur ou testeur de l'application.",
+            icon=":material/help:",
+        )
 
 brand = ctx.active_brand
 if brand is None:
