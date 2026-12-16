@@ -110,7 +110,7 @@ async def suggest_keywords(
     content, brief, brand = owned
     if content.platform == "email":
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail="Les e-mails n'utilisent pas de hashtags.",
         )
     return await service.suggest_keywords(db, gateway, content, brief, brand, user.id)
