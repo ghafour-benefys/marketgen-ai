@@ -10,6 +10,7 @@ from app.core.database import engine
 from app.core.mailer import MailerError
 from app.modules.auth.router import router as auth_router
 from app.modules.brands.router import router as brands_router
+from app.modules.calendar.router import router as calendar_router
 from app.modules.content.router import router as content_router
 
 
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(brands_router, prefix=settings.api_prefix)
     app.include_router(content_router, prefix=settings.api_prefix)
+    app.include_router(calendar_router, prefix=settings.api_prefix)
 
     @app.exception_handler(AIError)
     async def ai_error_handler(_: Request, error: AIError) -> JSONResponse:

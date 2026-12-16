@@ -87,6 +87,8 @@ services:
     environment:
       API_URL: ${API_URL:-http://api:8000}
       STREAMLIT_SERVER_FILE_WATCHER_TYPE: poll
+      # Fuseau dans lequel le calendrier affiche et saisit les heures.
+      APP_TIMEZONE: ${APP_TIMEZONE:-Africa/Casablanca}
       SESSION_COOKIE_DAYS: ${SESSION_COOKIE_DAYS:-7}
       # Identité affichée dans les pages légales (voir .env.example).
       LEGAL_PUBLISHER_NAME: ${LEGAL_PUBLISHER_NAME:-}

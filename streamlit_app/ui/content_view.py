@@ -3,16 +3,33 @@
 
 import hashlib
 import json
-from datetime import datetime
+import os
+from datetime import date, datetime, time, timedelta
 from html import escape
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 
 import api_client as api
 from ui import components as ui
 from ui import shell
-from ui.constants import PLATFORMS, RTL_LANGUAGES, SOURCES, VARIANTS, platform_label, split_words
+from ui.constants import (
+    PILLARS,
+    PLATFORMS,
+    RTL_LANGUAGES,
+    SOURCES,
+    VARIANTS,
+    platform_label,
+    split_words,
+)
+
+APP_TIMEZONE = ZoneInfo(os.getenv("APP_TIMEZONE", "Africa/Casablanca"))
+
+
+def local_datetime(day: date, hour: time) -> str:
+    """Date et heure saisies dans le fuseau de l'application, au format ISO."""
+    return datetime.combine(day, hour, tzinfo=APP_TIMEZONE).isoformat()
 
 
 def _multiline(text: str) -> str:
@@ -260,6 +277,35 @@ def _history(content: dict[str, Any]) -> None:
     ui.render(f'<div class="mg-versions">{"".join(blocks)}</div>')
 
 
+def _plan_panel(content: dict[str, Any], scope: str) -> None:
+    """Planifie ce contenu dans le calendrier (créé en brouillon, à valider ensuite)."""
+    content_id = content["id"]
+    with st.form(f"plan_form_{scope}_{content_id}", border=False):
+        day_column, hour_column, pillar_column = st.columns(3)
+        day = day_column.date_input(
+            "Date de publication", value=date.today() + timedelta(days=1), format="DD/MM/YYYY"
+        )
+        hour = hour_column.time_input("Heure", value=time(10, 0), step=900)
+        pillar = pillar_column.selectbox(
+            "Pilier", [None, *PILLARS],
+            format_func=lambda value: PILLARS[value] if value else "Automatique",
+        )  # fmt: skip
+        submitted = st.form_submit_button(
+            "Ajouter au calendrier", type="primary", icon=":material/event:"
+        )
+    if submitted:
+        entry = shell.call(
+            api.plan_content, content["brand_id"], content_id, local_datetime(day, hour), pillar
+        )
+        if entry:
+            st.session_state[f"panel_{content_id}"] = None
+            shell.flash(
+                f"Ajouté au calendrier le {day.strftime('%d/%m/%Y')} à {hour.strftime('%H:%M')}, "
+                "en brouillon. Validez-le dans le Calendrier."
+            )
+            st.rerun()
+
+
 HASHTAG_FAMILIES = (
     ("hashtags_brand", "Marque", "violet"),
     ("hashtags_niche", "Niche", "indigo"),
@@ -435,6 +481,12 @@ def variant_card(
                 _toggle("image", content_id)
                 st.rerun()
             if st.button(
+                "Planifier", key=f"planbtn_{scope}_{content_id}", type="tertiary",
+                icon=":material/event:",
+            ):  # fmt: skip
+                _toggle("plan", content_id)
+                st.rerun()
+            if st.button(
                 f"Historique ({content['version_count']})", key=f"hist_{scope}_{content_id}",
                 type="tertiary", icon=":material/history:",
             ):  # fmt: skip
@@ -456,6 +508,8 @@ def variant_card(
             _history(content)
         elif panel == "image":
             _image_panel(content, scope)
+        elif panel == "plan":
+            _plan_panel(content, scope)
         elif panel == "keywords":
             updated = _keywords_panel(content, scope)
     return updated

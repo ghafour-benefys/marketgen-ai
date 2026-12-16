@@ -125,3 +125,24 @@ def parse_brand_brief(brand: dict) -> dict | None:
         return None
     required = {"style_summary", "tone_guidelines", "content_strategies"}
     return brief if isinstance(brief, dict) and required <= set(brief) else None
+
+
+# Calendrier éditorial : statut -> (libellé, couleur de badge)
+CALENDAR_STATUSES: dict[str, tuple[str, str]] = {
+    "draft": ("Brouillon", "gris"),
+    "validated": ("Validé", "indigo"),
+    "scheduled": ("Planifié", "orange"),
+    "published": ("Publié", "vert"),
+}
+# Action proposée pour passer à un statut.
+CALENDAR_ACTIONS: dict[str, str] = {
+    "draft": "Remettre en brouillon",
+    "validated": "Valider",
+    "scheduled": "Planifier",
+    "published": "Marquer comme publié",
+}
+PILLARS: dict[str, str] = {
+    "promo": "Promotion",
+    "educational": "Pédagogie",
+    "engaging": "Engagement",
+}

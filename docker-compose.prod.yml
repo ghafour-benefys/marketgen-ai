@@ -93,6 +93,8 @@ services:
       STREAMLIT_SERVER_HEADLESS: "true"
       STREAMLIT_SERVER_FILE_WATCHER_TYPE: none
       STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+      # Fuseau dans lequel le calendrier affiche et saisit les heures.
+      APP_TIMEZONE: ${APP_TIMEZONE:-Africa/Casablanca}
       SESSION_COOKIE_DAYS: ${SESSION_COOKIE_DAYS:-7}
       # Identité affichée dans les pages légales (voir .env.example).
       LEGAL_PUBLISHER_NAME: ${LEGAL_PUBLISHER_NAME:-}

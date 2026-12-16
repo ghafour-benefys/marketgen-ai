@@ -421,6 +421,28 @@ def generate_brief(brief_id: str) -> list[dict[str, Any]]:
     return _request("POST", f"/briefs/{brief_id}/generate", timeout=AI_TIMEOUT)
 
 
+# --------------------------------------------------------------------------- #
+# Calendrier éditorial
+# --------------------------------------------------------------------------- #
+def list_calendar(brand_id: str, start: str, end: str) -> list[dict[str, Any]]:
+    return _request("GET", f"/brands/{brand_id}/calendar", params={"from": start, "to": end})
+
+
+def plan_content(
+    brand_id: str, content_id: str, scheduled_at: str, pillar: str | None = None
+) -> dict[str, Any]:
+    payload = {"content_id": content_id, "scheduled_at": scheduled_at, "pillar": pillar}
+    return _request("POST", f"/brands/{brand_id}/calendar", json=payload)
+
+
+def update_calendar_entry(entry_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    return _request("PATCH", f"/calendar/{entry_id}", json=changes)
+
+
+def delete_calendar_entry(entry_id: str) -> None:
+    _request("DELETE", f"/calendar/{entry_id}")
+
+
 def suggest_keywords(content_id: str) -> dict[str, Any]:
     """Mots-clés et hashtags proposés pour la version courante (M4)."""
     return _request("POST", f"/contents/{content_id}/keywords", timeout=AI_TIMEOUT)

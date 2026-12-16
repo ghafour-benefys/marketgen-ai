@@ -3,3 +3,5 @@
 streamlit==1.67.*
 streamlit-option-menu==0.4.0
 httpx>=0.27
+# Fuseaux horaires du calendrier (l'image python:slim n'embarque pas la base tz).
+tzdata>=2024.1

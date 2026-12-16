@@ -80,7 +80,7 @@ class CalendarEntry(Base):
 
     id: Mapped[uuid.UUID] = uuid_pk()
     content_id: Mapped[uuid.UUID] = fk("contents.id")
-    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     platform: Mapped[str] = mapped_column(String(50))
     status: Mapped[CalendarStatus] = mapped_column(
         Enum(CalendarStatus, name="calendar_status"),
@@ -88,6 +88,8 @@ class CalendarEntry(Base):
         server_default=CalendarStatus.draft.value,
     )
     pillar: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Renseigné quand l'entrée passe au statut « published ».
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PerformanceMetric(Base):
