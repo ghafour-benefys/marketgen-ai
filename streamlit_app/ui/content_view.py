@@ -260,6 +260,65 @@ def _history(content: dict[str, Any]) -> None:
     ui.render(f'<div class="mg-versions">{"".join(blocks)}</div>')
 
 
+HASHTAG_FAMILIES = (
+    ("hashtags_brand", "Marque", "violet"),
+    ("hashtags_niche", "Niche", "indigo"),
+    ("hashtags_general", "Général", "gris"),
+)
+
+
+def _keywords_panel(content: dict[str, Any], scope: str) -> dict[str, Any] | None:
+    """Mots-clés et hashtags proposés pour ce post : affichage par famille, copie, et
+    application au post (crée une nouvelle version). Renvoie le contenu mis à jour."""
+    content_id = content["id"]
+    suggestions = content["version"].get("suggestions")
+    if not suggestions:
+        with st.spinner("Analyse du post…"):
+            updated = shell.call(api.suggest_keywords, content_id)
+        if not updated:
+            st.session_state[f"panel_{content_id}"] = None
+        return updated
+
+    hashtags = [tag for name, _, _ in HASHTAG_FAMILIES for tag in suggestions[name]]
+    rows = [
+        '<div class="mg-variant-sublabel">Mots-clés du post</div>'
+        + ui.badges(suggestions["keywords"], "vert")
+    ]
+    for name, label, color in HASHTAG_FAMILIES:
+        if suggestions[name]:
+            rows.append(
+                f'<div class="mg-variant-sublabel">Hashtags — {label}</div>'
+                + ui.badges([f"#{tag}" for tag in suggestions[name]], color)
+            )
+    with st.container(key=f"keywordspanel_{scope}_{content_id}"):
+        ui.render(f'<div class="mg-suggestions">{"".join(rows)}</div>')
+        ui.render(fact_checks_html(suggestions))
+        with st.container(key=f"keywordsactions_{scope}_{content_id}", horizontal=True):
+            copy_button(" ".join(f"#{tag}" for tag in hashtags), f"kw_{scope}_{content_id}")
+            apply = st.button(
+                "Appliquer au post", key=f"kwapply_{scope}_{content_id}", type="tertiary",
+                icon=":material/check:",
+                help="Remplace les hashtags du post par ceux-ci (nouvelle version).",
+            )  # fmt: skip
+            again = st.button(
+                "Refaire l'analyse", key=f"kwredo_{scope}_{content_id}", type="tertiary",
+                icon=":material/autorenew:",
+            )  # fmt: skip
+    if apply:
+        payload: dict[str, Any] = {"hashtags": hashtags}
+        if content["platform"] == "pinterest":
+            payload = {"keywords": suggestions["keywords"]}
+        updated = shell.call(api.update_content, content_id, payload)
+        if updated:
+            st.session_state[f"panel_{content_id}"] = None
+            shell.flash("Hashtags appliqués dans une nouvelle version du post.")
+        return updated
+    if again:
+        with st.spinner("Analyse du post…"):
+            return shell.call(api.suggest_keywords, content_id)
+    return None
+
+
 def _image_panel(content: dict[str, Any], scope: str) -> None:
     """Visuel du contenu : aperçu, téléchargement, et bouton pour le refaire."""
     content_id = content["id"]
@@ -363,6 +422,12 @@ def variant_card(
             ):  # fmt: skip
                 _toggle("edit", content_id)
                 st.rerun()
+            if content["platform"] != "email" and st.button(
+                "Mots-clés", key=f"kwbtn_{scope}_{content_id}", type="tertiary",
+                icon=":material/tag:",
+            ):  # fmt: skip
+                _toggle("keywords", content_id)
+                st.rerun()
             if st.button(
                 "Voir l'image" if content.get("has_image") else "Créer l'image",
                 key=f"imgbtn_{scope}_{content_id}", type="tertiary", icon=":material/image:",
@@ -391,4 +456,6 @@ def variant_card(
             _history(content)
         elif panel == "image":
             _image_panel(content, scope)
+        elif panel == "keywords":
+            updated = _keywords_panel(content, scope)
     return updated

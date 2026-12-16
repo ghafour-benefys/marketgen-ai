@@ -153,6 +153,36 @@ class FactCheckRead(BaseModel):
     terms: list[str]
 
 
+class KeywordSet(BaseModel):
+    """Sortie du modèle pour les mots-clés et hashtags d'une publication (M4)."""
+
+    keywords: list[str] = Field(min_length=1)
+    hashtags_general: list[str] = []
+    hashtags_niche: list[str] = []
+    hashtags_brand: list[str] = []
+
+    _keywords = field_validator("keywords")(_clean_keywords)
+    _hashtags = field_validator("hashtags_general", "hashtags_niche", "hashtags_brand")(
+        _clean_hashtags
+    )
+
+    @model_validator(mode="after")
+    def _has_hashtags(self) -> Self:
+        if not (self.hashtags_general or self.hashtags_niche or self.hashtags_brand):
+            raise ValueError("au moins un hashtag est attendu")
+        return self
+
+
+class SuggestionsRead(BaseModel):
+    """Mots-clés et hashtags proposés pour une version, classés par famille."""
+
+    keywords: list[str]
+    hashtags_general: list[str]
+    hashtags_niche: list[str]
+    hashtags_brand: list[str]
+    fact_checks: list[FactCheckRead] = []
+
+
 class VersionRead(BaseModel):
     id: uuid.UUID
     version_no: int
@@ -172,6 +202,8 @@ class VersionRead(BaseModel):
     # « À vérifier avant publication » : ingrédients, lieux de vente, chiffres, promesses…
     # relevés dans le texte et introuvables dans les données saisies.
     fact_checks: list[FactCheckRead] = []
+    # Mots-clés et hashtags proposés pour cette version (M4), s'ils ont été demandés.
+    suggestions: SuggestionsRead | None = None
     # Compteur de caractères : longueur, limite du réseau, et ce qui est compté
     # (« body » : le corps ; « post » : la publication entière, pour X).
     char_count: int = 0

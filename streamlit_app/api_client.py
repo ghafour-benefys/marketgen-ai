@@ -421,6 +421,11 @@ def generate_brief(brief_id: str) -> list[dict[str, Any]]:
     return _request("POST", f"/briefs/{brief_id}/generate", timeout=AI_TIMEOUT)
 
 
+def suggest_keywords(content_id: str) -> dict[str, Any]:
+    """Mots-clés et hashtags proposés pour la version courante (M4)."""
+    return _request("POST", f"/contents/{content_id}/keywords", timeout=AI_TIMEOUT)
+
+
 def create_content_image(content_id: str, background: str = "auto") -> dict[str, Any]:
     """Crée ou refait le visuel d'un contenu ; renvoie ses dimensions et une note."""
     return _request(

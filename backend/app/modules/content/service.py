@@ -33,6 +33,8 @@ from app.modules.content.schemas import (
     FactCheckRead,
     GeneratedBatch,
     GeneratedVariant,
+    KeywordSet,
+    SuggestionsRead,
     VersionRead,
 )
 
@@ -389,6 +391,15 @@ def _version_read(
     if mixed:
         read.warnings.append(f"Mots mélangeant deux alphabets : {', '.join(mixed)}")
     read.char_count, read.char_limit, read.char_scope = char_count(read, rules)
+    stored = extras.get("suggestions")
+    if stored:
+        read.suggestions = SuggestionsRead(**stored)
+        if source is not None:
+            proposed = [*read.suggestions.keywords, *_all_hashtags(read.suggestions)]
+            read.suggestions.fact_checks = [
+                FactCheckRead(category=check.category, label=check.label, terms=check.terms)
+                for check in facts.unsupported_claims(proposed, source)
+            ]
     if source is not None:
         texts = [getattr(read, name) for name in facts_fields()]
         texts += [facts.scene_text(scene) for scene in read.video_script or []]
@@ -398,6 +409,14 @@ def _version_read(
             for check in facts.unsupported_claims(texts, source)
         ]
     return read
+
+
+def _all_hashtags(suggestions: SuggestionsRead | KeywordSet) -> list[str]:
+    return [
+        *suggestions.hashtags_brand,
+        *suggestions.hashtags_niche,
+        *suggestions.hashtags_general,
+    ]
 
 
 def facts_fields() -> tuple[str, ...]:
@@ -650,5 +669,78 @@ async def update_content(
     }
     merged = _version_read(current, content.platform).model_copy(update=changes)
     await _add_version(db, content, _variant_fields(merged), source="manual")
+    await db.commit()
+    return await read_content(db, content, brief)
+
+
+# --------------------------------------------------------------------------- #
+# Mots-clés et hashtags d'une publication (M4)
+# --------------------------------------------------------------------------- #
+KEYWORDS_TEMPLATE = "keywords_hashtags.v1.j2"
+MAX_KEYWORDS = 8
+
+
+def _balanced(result: KeywordSet, limit: int) -> dict[str, list[str]]:
+    """Hashtags sans doublon entre familles, plafonnés au maximum du réseau : la marque
+    d'abord, puis la niche et le général à tour de rôle."""
+    seen: set[str] = set()
+    families: dict[str, list[str]] = {}
+    for name in ("hashtags_brand", "hashtags_niche", "hashtags_general"):
+        unique = []
+        for tag in getattr(result, name):
+            if tag.lower() not in seen:
+                seen.add(tag.lower())
+                unique.append(tag)
+        families[name] = unique
+    kept: dict[str, list[str]] = {name: [] for name in families}
+    kept["hashtags_brand"] = families["hashtags_brand"][: min(3, limit)]
+    room = limit - len(kept["hashtags_brand"])
+    queues = [("hashtags_niche", list(families["hashtags_niche"])),
+              ("hashtags_general", list(families["hashtags_general"]))]  # fmt: skip
+    while room > 0 and any(queue for _, queue in queues):
+        for name, queue in queues:
+            if queue and room > 0:
+                kept[name].append(queue.pop(0))
+                room -= 1
+    return kept
+
+
+async def suggest_keywords(
+    db: AsyncSession, gateway: AIGateway, content: Content, brief: Brief, brand, user_id: uuid.UUID
+) -> ContentRead:
+    """Demande au modèle les mots-clés et hashtags de la version courante et les garde
+    avec cette version. Le texte du post n'est pas modifié."""
+    version = await db.get(ContentVersion, content.current_version_id)
+    product = (
+        await brands_service.get_product(db, brand.id, brief.product_id)
+        if brief.product_id
+        else None
+    )
+    rules = get_rules(content.platform)
+    context = {
+        "brand": brands_service.brand_profile(brand),
+        "product": brands_service.product_profile(product) if product else None,
+        "rules": rules,
+        "language_instruction": LANGUAGE_INSTRUCTIONS[brief.language],
+        "post": {
+            "accroche": version.hook,
+            "texte": version.body,
+            "appel_a_l_action": version.cta,
+            "scenes": (version.extras or {}).get("video_script"),
+        },
+    }
+    version_id = version.id
+    await db.commit()  # libère la connexion pendant l'appel au modèle
+
+    result = await run_with_timeout(
+        gateway.run("keywords_hashtags", KEYWORDS_TEMPLATE, context, KeywordSet, user_id)
+    )
+    limit = rules.hashtags.max
+    suggestions = {
+        "keywords": result.output.keywords[:MAX_KEYWORDS],
+        **_balanced(result.output, limit),
+    }
+    version = await db.get(ContentVersion, version_id)
+    version.extras = {**(version.extras or {}), "suggestions": suggestions}
     await db.commit()
     return await read_content(db, content, brief)

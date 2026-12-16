@@ -97,6 +97,22 @@ async def regenerate(owned: OwnedContent, user: CurrentUser, db: DbSession, gate
     return await service.regenerate_content(db, gateway, content, brief, brand, user.id)
 
 
+@router.post(
+    "/contents/{content_id}/keywords", response_model=ContentRead, dependencies=[AIQuota]
+)
+async def suggest_keywords(
+    owned: OwnedContent, user: CurrentUser, db: DbSession, gateway: Gateway
+):
+    """Mots-clés et hashtags (général, niche, marque) proposés pour la version courante."""
+    content, brief, brand = owned
+    if content.platform == "email":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Les e-mails n'utilisent pas de hashtags.",
+        )
+    return await service.suggest_keywords(db, gateway, content, brief, brand, user.id)
+
+
 @router.patch("/contents/{content_id}", response_model=ContentRead)
 async def update_content(payload: ContentUpdate, owned: OwnedContent, db: DbSession):
     content, brief, _ = owned
