@@ -27,8 +27,10 @@ class LLMProviderError(AIError):
 class AIQuotaError(LLMProviderError):
     """Quota dépassé : celui de la clé Gemini, ou la limite d'usage de l'utilisateur."""
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
         super().__init__(message, status_code=429)
+        # Délai annoncé par le fournisseur avant un nouvel essai (limite par minute).
+        self.retry_after = retry_after
 
 
 class AIEmptyResponseError(LLMProviderError):

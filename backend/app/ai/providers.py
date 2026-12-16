@@ -8,6 +8,8 @@ lent (délai dépassé). Clés et noms de modèles viennent de la configuration 
 
 import asyncio
 import logging
+import random
+import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -117,6 +119,28 @@ def _status_code(error: Exception) -> int | None:
     return None
 
 
+_RETRY_HINT = re.compile(r"try again in\s+(?:(\d+)m)?\s*(?:([\d.]+)(ms|s))?", re.IGNORECASE)
+
+
+def _retry_after(error: Exception) -> float | None:
+    """Délai (secondes) annoncé par le fournisseur : en-tête Retry-After, sinon la
+    phrase « try again in 11.5s » du message. None si rien n'est annoncé."""
+    header = getattr(error, "retry_after_header", None)
+    if header:
+        try:
+            return max(0.0, float(header))
+        except ValueError:
+            pass
+    match = _RETRY_HINT.search(str(error))
+    if not match or not (match.group(1) or match.group(2)):
+        return None
+    seconds = int(match.group(1) or 0) * 60.0
+    if match.group(2):
+        value = float(match.group(2))
+        seconds += value / 1000 if match.group(3).lower() == "ms" else value
+    return seconds
+
+
 def _translate(
     error: Exception,
     model: str,
@@ -141,7 +165,8 @@ def _translate(
     if status in (413, 429):  # 413 : demande plus grosse que le quota de jetons par minute
         return AIQuotaError(
             f"Le quota {label} est dépassé (limite par minute ou quota du jour). "
-            "Patientez un instant avant de réessayer."
+            "Patientez un instant avant de réessayer.",
+            retry_after=_retry_after(error),
         )
     if status in (408, 504) or isinstance(error, httpx.TimeoutException | TimeoutError):
         return LLMProviderError(f"{label} n'a pas répondu à temps. Réessayez.", status_code=504)
@@ -267,9 +292,10 @@ class GeminiProvider(LLMProvider):
 # Fournisseurs compatibles OpenAI (Groq, OpenRouter…)
 # --------------------------------------------------------------------------- #
 class _HTTPStatusError(Exception):
-    def __init__(self, status_code: int, detail: str) -> None:
+    def __init__(self, status_code: int, detail: str, retry_after: str | None = None) -> None:
         super().__init__(f"HTTP {status_code} : {detail}")
         self.status_code = status_code
+        self.retry_after_header = retry_after
 
 
 class GenericOpenAIProvider(LLMProvider):
@@ -343,7 +369,11 @@ class GenericOpenAIProvider(LLMProvider):
         try:
             response = await self._client.post("/chat/completions", json=request)
             if response.status_code >= 400:
-                raise _HTTPStatusError(response.status_code, response.text[:300])
+                raise _HTTPStatusError(
+                    response.status_code,
+                    response.text[:400],
+                    response.headers.get("retry-after"),
+                )
             data = response.json()
         except Exception as error:
             logger.warning(
@@ -384,7 +414,11 @@ class ProviderChain(LLMProvider):
 
     Un fournisseur qui vient d'échouer est mis de côté pendant `cooldown` secondes, pour
     ne pas faire attendre chaque demande sur un service en panne. S'ils sont tous de
-    côté, ils sont tous réessayés."""
+    côté, ils sont tous réessayés.
+
+    Une limite « par minute » n'est pas une panne : si tous ont échoué et que l'un
+    annonce un délai court (`max_wait` au plus), la chaîne patiente puis refait un tour,
+    tant que l'attente cumulée reste sous `max_total_wait` (et `max_rounds` tours)."""
 
     name = "chain"
 
@@ -394,6 +428,9 @@ class ProviderChain(LLMProvider):
         attempt_timeout: float = 40.0,
         cooldown: float = 120.0,
         grace: float = 5.0,
+        max_wait: float = 25.0,
+        max_total_wait: float = 75.0,
+        max_rounds: int = 8,
     ) -> None:
         if not providers:
             raise ValueError("ProviderChain exige au moins un fournisseur")
@@ -402,6 +439,9 @@ class ProviderChain(LLMProvider):
         self.cooldown = cooldown
         # Marge laissée au fournisseur pour signaler lui-même son délai dépassé.
         self.grace = grace
+        self.max_wait = max_wait
+        self.max_total_wait = max_total_wait
+        self.max_rounds = max_rounds
         self._resting_until: dict[int, float] = {}
 
     @property
@@ -417,6 +457,13 @@ class ProviderChain(LLMProvider):
         available = [(i, p) for i, p in indexed if self._resting_until.get(i, 0.0) <= now]
         return available or indexed
 
+    def _short_wait(self, error: Exception) -> float | None:
+        """Délai annoncé par le fournisseur, s'il est assez court pour patienter."""
+        wait = getattr(error, "retry_after", None)
+        if wait is None or wait > self.max_wait:
+            return None
+        return wait
+
     async def complete(
         self,
         messages: list[Message],
@@ -425,29 +472,46 @@ class ProviderChain(LLMProvider):
         json_schema: dict[str, Any] | None = None,
     ) -> LLMResult:
         last_error: Exception | None = None
-        for index, provider in self._candidates():
-            try:
-                result = await asyncio.wait_for(
-                    provider.complete(messages, temperature, max_tokens, json_schema),
-                    timeout=self.attempt_timeout + self.grace,
+        waited = 0.0
+        for round_number in range(1, self.max_rounds + 1):
+            waits: list[float] = []
+            for index, provider in self._candidates():
+                rest = self.cooldown
+                try:
+                    result = await asyncio.wait_for(
+                        provider.complete(messages, temperature, max_tokens, json_schema),
+                        timeout=self.attempt_timeout + self.grace,
+                    )
+                except TimeoutError:
+                    last_error = LLMProviderError(
+                        "L'IA n'a pas répondu à temps. Réessayez.", status_code=504
+                    )
+                except Exception as error:
+                    if not _should_fail_over(error):
+                        raise
+                    last_error = error
+                    wait = self._short_wait(error)
+                    if wait is not None:
+                        waits.append(wait)
+                        rest = wait  # limite par minute : disponible dès le délai écoulé
+                else:
+                    self._resting_until.pop(index, None)
+                    return result
+                self._resting_until[index] = time.monotonic() + rest
+                logger.warning(
+                    "Fournisseur %s (%s) indisponible : passage au suivant",
+                    provider.name,
+                    getattr(provider, "model", "?"),
                 )
-            except TimeoutError:
-                last_error = LLMProviderError(
-                    "L'IA n'a pas répondu à temps. Réessayez.", status_code=504
-                )
-            except Exception as error:
-                if not _should_fail_over(error):
-                    raise
-                last_error = error
-            else:
-                self._resting_until.pop(index, None)
-                return result
-            self._resting_until[index] = time.monotonic() + self.cooldown
-            logger.warning(
-                "Fournisseur %s (%s) indisponible : passage au suivant",
-                provider.name,
-                getattr(provider, "model", "?"),
-            )
+            if not waits or round_number == self.max_rounds:
+                break
+            # Petit décalage aléatoire : les appels parallèles ne repartent pas ensemble.
+            pause = min(waits) + random.uniform(0.5, 2.0)
+            if waited + pause > self.max_total_wait:
+                break
+            waited += pause
+            logger.warning("Limite par minute atteinte : nouvel essai dans %.1f s", pause)
+            await asyncio.sleep(pause)
         assert last_error is not None
         raise last_error
 

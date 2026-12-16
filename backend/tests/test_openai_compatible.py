@@ -125,6 +125,91 @@ async def test_chain_reaches_groq_when_gemini_is_down():
     assert (result.provider, result.model) == ("groq", "openai/gpt-oss-120b")
 
 
+GROQ_MINUTE_LIMIT = {
+    "error": {
+        "message": "Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute "
+        "(TPM): Limit 8000, Used 7140, Requested 2397. Please try again in 11.5275s.",
+        "code": "rate_limit_exceeded",
+    }
+}
+
+
+@pytest.fixture
+def pauses(monkeypatch):
+    """Remplace l'attente réelle de la chaîne par un simple relevé des durées."""
+    recorded: list[float] = []
+
+    async def _sleep(seconds: float) -> None:
+        recorded.append(seconds)
+
+    monkeypatch.setattr("app.ai.providers.asyncio.sleep", _sleep)
+    return recorded
+
+
+async def test_minute_limit_carries_the_announced_delay():
+    provider = _provider(lambda request: httpx.Response(429, json=GROQ_MINUTE_LIMIT))
+    with pytest.raises(AIQuotaError) as caught:
+        await provider.complete(MESSAGES, 0.3, 1000)
+    assert caught.value.retry_after == pytest.approx(11.5275)
+
+    header = _provider(
+        lambda request: httpx.Response(429, json={"error": "x"}, headers={"retry-after": "7"})
+    )
+    with pytest.raises(AIQuotaError) as caught:
+        await header.complete(MESSAGES, 0.3, 1000)
+    assert caught.value.retry_after == 7.0
+
+
+async def test_chain_waits_for_a_minute_limit_then_succeeds(pauses):
+    answers = iter(
+        [httpx.Response(429, json=GROQ_MINUTE_LIMIT), httpx.Response(200, json=ANSWER)]
+    )
+    chain = ProviderChain([_provider(lambda request: next(answers))])
+
+    result = await chain.complete(MESSAGES, 0.3, 1000, SCHEMA)
+
+    assert result.provider == "groq"
+    assert len(pauses) == 1 and 12.0 <= pauses[0] <= 13.6
+
+
+async def test_chain_does_not_wait_for_a_long_quota(pauses):
+    day_limit = {"error": {"message": "Rate limit reached. Please try again in 7m12s."}}
+    calls: list[int] = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(429, json=day_limit)
+
+    with pytest.raises(AIQuotaError):
+        await ProviderChain([_provider(handler)]).complete(MESSAGES, 0.3, 1000, SCHEMA)
+
+    assert pauses == [] and len(calls) == 1
+
+
+async def test_chain_gives_up_after_a_few_rounds(pauses):
+    calls: list[int] = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(429, json=GROQ_MINUTE_LIMIT)
+
+    with pytest.raises(AIQuotaError):
+        await ProviderChain([_provider(handler)], max_rounds=3).complete(
+            MESSAGES, 0.3, 1000, SCHEMA
+        )
+
+    assert len(calls) == 3 and len(pauses) == 2
+
+
+async def test_chain_stops_waiting_when_the_time_budget_is_spent(pauses):
+    provider = _provider(lambda request: httpx.Response(429, json=GROQ_MINUTE_LIMIT))
+
+    with pytest.raises(AIQuotaError):
+        await ProviderChain([provider], max_total_wait=30.0).complete(MESSAGES, 0.3, 1000, SCHEMA)
+
+    assert len(pauses) == 2 and sum(pauses) <= 30.0
+
+
 def test_providers_without_a_key_are_skipped(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "gemini_api_key", "g")
