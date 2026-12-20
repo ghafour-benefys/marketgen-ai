@@ -15,7 +15,7 @@ from ui.constants import (
     parse_brand_brief,
     platform_label,
 )
-from ui.content_view import variant_card
+from ui.content_view import best_variant_id, variant_card
 
 ctx = shell.setup_page("Studio")
 
@@ -177,7 +177,7 @@ if submitted and not platforms:
     api.show_error("Sélectionnez au moins un réseau.")
 elif submitted:
     count = len(platforms) * 3
-    with st.spinner(f"Rédaction de {count} variantes en cours… (jusqu'à deux minutes)"):
+    with st.spinner(f"Rédaction et évaluation de {count} variantes en cours…"):
         brief = shell.call(
             api.create_brief,
             brand["id"],
@@ -216,10 +216,11 @@ else:
     ordered = list(dict.fromkeys(content["platform"] for content in contents))
     for tab, platform in zip(st.tabs([platform_label(p) for p in ordered]), ordered, strict=True):
         with tab:
+            best_id = best_variant_id(contents, platform)
             for position, content in enumerate(contents):
                 if content["platform"] != platform:
                     continue
-                updated = variant_card(content, scope="studio")
+                updated = variant_card(content, scope="studio", best_score=content["id"] == best_id)
                 if updated:
                     contents[position] = updated
                     st.rerun()

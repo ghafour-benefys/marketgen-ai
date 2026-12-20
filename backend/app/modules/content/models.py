@@ -62,7 +62,7 @@ class ContentVersion(Base):
     keywords: Mapped[list[Any]] = mapped_column(JSONB, default=list, server_default="[]")
     # Champs propres à une plateforme : email_subject, email_preview, video_script, pin_title.
     extras: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
-    source: Mapped[str] = mapped_column(String(30))  # "generated" | "manual"
+    source: Mapped[str] = mapped_column(String(30))  # "generated" | "manual" | "optimized"
     llm_call_id: Mapped[uuid.UUID | None] = fk("llm_calls.id", ondelete="SET NULL", nullable=True)
     created_at: Mapped[datetime] = created_at_column()
 

@@ -108,7 +108,11 @@ BRIEF_OBJECTIVES: dict[str, str] = {
     "fidelisation": "Fidéliser les clients",
 }
 
-SOURCES: dict[str, str] = {"generated": "Générée par l'IA", "manual": "Modifiée à la main"}
+SOURCES: dict[str, str] = {
+    "generated": "Générée par l'IA",
+    "manual": "Modifiée à la main",
+    "optimized": "Optimisée avec l’IA",
+}
 
 
 def platform_label(value: str) -> str:

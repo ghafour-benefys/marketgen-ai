@@ -1119,8 +1119,8 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
 }
 .mg-version.current { border-color: #C7D2FE; background: #FAFAFF; }
 .mg-version-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mg-version-hook { font-weight: 600; font-size: 14px; color: var(--mg-text); }
-.mg-version-body { font-size: 13.5px; line-height: 1.55; color: var(--mg-text-2); overflow-wrap: anywhere; }
+.mg-version .mg-variant-hook { font-weight: 600; font-size: 14px; color: var(--mg-text); }
+.mg-version .mg-variant-body { font-size: 13.5px; line-height: 1.55; color: var(--mg-text-2); overflow-wrap: anywhere; }
 
 /* Bloc à copier. */
 [data-testid="stCode"] { border-radius: 12px; border: 1px solid var(--mg-border); }
@@ -1133,6 +1133,26 @@ body input::placeholder, body textarea::placeholder { color: #94A3B8; opacity: 1
     font-variant-numeric: tabular-nums;
 }
 .mg-variant-counter.over { color: #DC2626; }
+
+/* Détail du score éditorial de la version affichée. */
+.mg-criterion {
+    display: grid; gap: 4px;
+    font-size: 13px; line-height: 1.5; color: var(--mg-text-2);
+    overflow-wrap: anywhere;
+}
+.mg-criterion + .mg-criterion { margin-top: 14px; }
+.mg-criterion-head {
+    display: flex; justify-content: space-between; gap: 10px;
+    color: var(--mg-text); font-weight: 600;
+}
+.mg-criterion-head span:last-child {
+    color: var(--mg-primary); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.mg-criterion-track {
+    height: 4px; margin-bottom: 2px; border-radius: var(--mg-radius-pill);
+    background: var(--mg-primary-soft); overflow: hidden;
+}
+.mg-criterion-track > div { height: 100%; background: var(--mg-primary); }
 
 /* Libellé d'un groupe de pastilles dans une variante (mots-clés Pinterest). */
 .mg-variant-sublabel {

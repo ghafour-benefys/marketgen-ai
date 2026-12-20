@@ -59,6 +59,7 @@ FIELD_LABELS = {
     "age_max": "L'âge maximum",
     "price": "Le prix",
     "benefits": "Les bénéfices",
+    "categories": "Les critères à retravailler",
 }
 
 
@@ -418,7 +419,9 @@ def create_brief(brand_id: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def generate_brief(brief_id: str) -> list[dict[str, Any]]:
-    return _request("POST", f"/briefs/{brief_id}/generate", timeout=AI_TIMEOUT)
+    return _request(
+        "POST", f"/briefs/{brief_id}/generate", params={"analyze": "true"}, timeout=AI_TIMEOUT
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -538,8 +541,23 @@ def list_versions(content_id: str) -> list[dict[str, Any]]:
     return _request("GET", f"/contents/{content_id}/versions")
 
 
+def analyze_version(version_id: str) -> dict[str, Any]:
+    return _request("POST", f"/versions/{version_id}/analyze", timeout=AI_TIMEOUT)
+
+
+def optimize_version(version_id: str, categories: list[str]) -> dict[str, Any]:
+    return _request(
+        "POST",
+        f"/versions/{version_id}/optimize",
+        json={"categories": categories},
+        timeout=AI_TIMEOUT,
+    )
+
+
 def regenerate_content(content_id: str) -> dict[str, Any]:
-    return _request("POST", f"/contents/{content_id}/regenerate", timeout=AI_TIMEOUT)
+    return _request(
+        "POST", f"/contents/{content_id}/regenerate", params={"analyze": "true"}, timeout=AI_TIMEOUT
+    )
 
 
 def update_content(content_id: str, data: dict[str, Any]) -> dict[str, Any]:

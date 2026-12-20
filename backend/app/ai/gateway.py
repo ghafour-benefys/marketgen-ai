@@ -48,6 +48,8 @@ TASKS: dict[str, TaskSettings] = {
     "generate_post": TaskSettings(temperature=0.8),  # création : varié
     "shorten_post": TaskSettings(temperature=0.3),
     "keywords_hashtags": TaskSettings(temperature=0.3),  # analyse : stable
+    "analyze": TaskSettings(temperature=0.2, max_tokens=4096),
+    "optimize": TaskSettings(temperature=0.4),
 }
 REPAIR_TEMPERATURE = 0.0
 
