@@ -5,7 +5,7 @@ Plateforme SaaS qui génère, analyse et optimise du contenu marketing avec l'IA
 - **Phase 1 — socle** : API, schéma de données complet, authentification, marques,
   interface au niveau d'un produit SaaS.
 - **Phase 2 — IA** : analyse du profil de marque (Brand Brief), génération de contenu
-  par plateforme en trois variantes, versions, bibliothèque.
+  par plateforme en trois variantes, score par version, conseils et réécriture ciblée.
 
 | Connexion | Accueil |
 | --- | --- |
@@ -226,6 +226,50 @@ subsiste, il est signalé.
   `content_versions` gagne `hook` et `extras` (objet et aperçu de
   l'e-mail, scènes TikTok), absents du schéma initial.
 
+### Score de qualité éditoriale (M5)
+
+Dans le Studio ou la Bibliothèque, ouvrez **Qualité** sous une publication pour consulter
+sa note sur 100 et les justifications. La clarté et la pertinence pour la cible valent
+20 points chacune. La cohérence avec la marque, l’appel à l’action, la lisibilité et
+l’adaptation à la plateforme valent 15 points chacun. Ce score ne prédit pas les résultats
+de la publication. Le Studio indique le meilleur score uniquement si les trois variantes
+du même réseau sont comparables et qu’une seule arrive en tête.
+
+Chaque nouvelle version reçoit une note locale. Le Studio demande aussi une évaluation
+IA par plateforme en regroupant les variantes dans un seul appel, hors éventuelle tentative
+de correction. Pour chaque critère, les règles comptent pour 40 % et l’avis de l’IA pour
+60 %. Si le délai ou le quota est épuisé, ou si l’analyse échoue, la note locale reste
+disponible sur 100. Après une modification manuelle, **Compléter avec l’IA** permet
+d’ajouter cette évaluation. L’historique conserve la note de chaque version.
+
+L’API renvoie `version.quality_score`. Le paramètre `?analyze=true` active l’évaluation
+IA sur les routes de génération et de régénération. La route
+`POST /versions/{id}/analyze` évalue une version précise et réutilise le résultat
+s’il existe déjà pour ce barème. Les anciennes versions sans note renvoient `null`
+jusqu’à leur première évaluation.
+
+### Recommandations et optimisation (M6)
+
+Dans le Studio ou la Bibliothèque, ouvrez **Recommandations** sous le texte. Chaque
+critère qui obtient moins de 60 % de ses points reçoit un conseil. La priorité est
+haute sous 40 % et moyenne entre 40 % inclus et 60 % exclus. La lecture des conseils
+ne consomme aucun appel IA.
+
+Sélectionnez les points à retravailler, puis cliquez sur **Optimiser avec l’IA**.
+Si vous choisissez uniquement l’appel à l’action, les autres champs restent intacts.
+La réécriture crée une nouvelle version et conserve le texte d’origine dans
+**Historique**. L’interface compare les notes seulement si le barème et la méthode
+coïncident. L’amélioration de la note n’est pas garantie.
+
+Une note locale entraîne une nouvelle évaluation locale. Après une note hybride,
+l’application tente aussi de faire évaluer la réécriture par l’IA dans la limite du
+temps et du quota disponibles. Si la réécriture échoue ou si quelqu’un modifie le texte
+entre-temps, l’application conserve la version courante.
+
+L’API inclut les conseils dans `version.quality_score.recommendations`. Pour cibler
+un seul critère, envoyez par exemple `{"categories":["cta"]}` à
+`POST /versions/{id}/optimize`. Sans corps, tous les conseils en attente sont retenus.
+
 ### Visuel du post
 
 Chaque contenu a un bouton **Créer l'image** (Studio et Bibliothèque). L'image est au
@@ -394,6 +438,9 @@ scores, recommandations, visuels, calendrier, métriques) restent dans
 | POST | `/briefs/{brief_id}/generate` | 3 variantes par plateforme du brief |
 | GET | `/brands/{brand_id}/contents?platform=&q=` | Bibliothèque (version courante) |
 | GET | `/contents/{id}/versions` | Historique |
+| POST | `/versions/{id}/analyze` | M5 — évaluation éditoriale sur 100 pour cette version |
+| GET | `/versions/{id}/recommendations` | M6 — conseils classés par priorité |
+| POST | `/versions/{id}/optimize` | M6 — réécriture ciblée de la version courante |
 | POST | `/contents/{id}/regenerate` | Nouvelle version générée de la même variante |
 | POST | `/contents/{id}/image` | Crée ou refait le visuel du contenu (`background` : `auto` ou `template`) |
 | GET | `/contents/{id}/image` | Visuel en PNG ; `/image/info` pour ses dimensions et son état |

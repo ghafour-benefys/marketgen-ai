@@ -11,6 +11,7 @@ Chaque appel au modèle est journalisé dans `llm_calls`, avec son coût estimé
 """
 
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, HTTPException, status
@@ -35,6 +36,12 @@ async def enforce_ai_quota(user: CurrentUser, db: DbSession) -> None:
             detail="Vérifiez votre adresse e-mail avant d'utiliser l'IA.",
         )
 
+    await check_ai_budget(db, user.id)
+
+
+async def check_ai_budget(db: DbSession, user_id: uuid.UUID, calls: int = 1) -> None:
+    """Vérifie aussi le budget disponible avant une analyse facultative par lot."""
+    settings = get_settings()
     since = datetime.now(UTC) - WINDOW
     budget = settings.ai_daily_budget_usd
     if budget > 0:
@@ -58,10 +65,10 @@ async def enforce_ai_quota(user: CurrentUser, db: DbSession) -> None:
             await db.execute(
                 select(func.count())
                 .select_from(LlmCall)
-                .where(LlmCall.user_id == user.id, LlmCall.created_at >= since)
+                .where(LlmCall.user_id == user_id, LlmCall.created_at >= since)
             )
         ).scalar_one()
-        if used >= limit:
+        if used + calls > limit:
             raise AIQuotaError(
                 f"Vous avez atteint la limite de {limit} appels à l'IA sur 24 heures. "
                 "Réessayez plus tard."

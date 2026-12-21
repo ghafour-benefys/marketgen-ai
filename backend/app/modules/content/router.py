@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.database import DbSession
 from app.modules.auth.service import CurrentUser
 from app.modules.brands.service import CurrentBrand
-from app.modules.content import export, images, service
+from app.modules.content import export, images, optimization, service
 from app.modules.content.schemas import (
     BriefCreate,
     BriefRead,
@@ -19,7 +19,10 @@ from app.modules.content.schemas import (
     ContentUpdate,
     ImageCreate,
     ImageRead,
+    OptimizeRequest,
     Platform,
+    QualityScoreRead,
+    RecommendationRead,
     VersionRead,
 )
 
@@ -44,6 +47,14 @@ async def _owned_content(content_id: uuid.UUID, user: CurrentUser, db: DbSession
         raise _not_found("Contenu introuvable.") from exc
 
 
+async def _owned_version(version_id: uuid.UUID, user: CurrentUser, db: DbSession):
+    try:
+        return await service.get_owned_version(db, version_id, user.id)
+    except service.NotFoundError as exc:
+        raise _not_found("Version introuvable.") from exc
+
+
+OwnedVersion = Annotated[tuple, Depends(_owned_version)]
 OwnedBrief = Annotated[tuple, Depends(_owned_brief)]
 OwnedContent = Annotated[tuple, Depends(_owned_content)]
 
@@ -67,10 +78,12 @@ async def create_brief(payload: BriefCreate, brand: CurrentBrand, db: DbSession)
     status_code=status.HTTP_201_CREATED,
     dependencies=[AIQuota],
 )
-async def generate(owned: OwnedBrief, user: CurrentUser, db: DbSession, gateway: Gateway):
-    """Pour chaque plateforme du brief : 3 variantes (emotional, informative, promotional)."""
+async def generate(
+    owned: OwnedBrief, user: CurrentUser, db: DbSession, gateway: Gateway, analyze: bool = False
+):
+    """Trois variantes par plateforme. analyze=true complète la note locale avec l'IA."""
     brief, brand = owned
-    return await service.generate_brief(db, gateway, brief, brand, user.id)
+    return await service.generate_brief(db, gateway, brief, brand, user.id, analyze=analyze)
 
 
 # --------------------------------------------------------------------------- #
@@ -95,9 +108,48 @@ async def list_versions(owned: OwnedContent, db: DbSession):
 @router.post(
     "/contents/{content_id}/regenerate", response_model=ContentRead, dependencies=[AIQuota]
 )
-async def regenerate(owned: OwnedContent, user: CurrentUser, db: DbSession, gateway: Gateway):
+async def regenerate(
+    owned: OwnedContent, user: CurrentUser, db: DbSession, gateway: Gateway, analyze: bool = False
+):
     content, brief, brand = owned
-    return await service.regenerate_content(db, gateway, content, brief, brand, user.id)
+    return await service.regenerate_content(
+        db, gateway, content, brief, brand, user.id, analyze=analyze
+    )
+
+
+@router.post("/versions/{version_id}/analyze", response_model=QualityScoreRead)
+async def analyze_version(
+    version_id: uuid.UUID, user: CurrentUser, db: DbSession, gateway: Gateway
+):
+    """Complète la note de cette version et réutilise toute analyse déjà disponible."""
+    try:
+        return await service.analyze_version(db, gateway, version_id, user)
+    except service.NotFoundError as exc:
+        raise _not_found("Version introuvable.") from exc
+
+
+@router.get("/versions/{version_id}/recommendations", response_model=list[RecommendationRead])
+async def list_recommendations(owned: OwnedVersion, db: DbSession):
+    """Conseils de la version demandée, sans appel au modèle."""
+    version, _, _, _ = owned
+    return await service.list_recommendations(db, version)
+
+
+@router.post("/versions/{version_id}/optimize", response_model=ContentRead)
+async def optimize_version(
+    owned: OwnedVersion,
+    user: CurrentUser,
+    db: DbSession,
+    gateway: Gateway,
+    payload: OptimizeRequest | None = None,
+):
+    """Crée une version révisée à partir des conseils sélectionnés ou de tous par défaut."""
+    try:
+        return await service.optimize_version(
+            db, gateway, *owned, user, payload.categories if payload else None
+        )
+    except optimization.InvalidSelection as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post(
@@ -118,8 +170,8 @@ async def suggest_keywords(
 
 @router.patch("/contents/{content_id}", response_model=ContentRead)
 async def update_content(payload: ContentUpdate, owned: OwnedContent, db: DbSession):
-    content, brief, _ = owned
-    return await service.update_content(db, content, brief, payload)
+    content, brief, brand = owned
+    return await service.update_content(db, content, brief, brand, payload)
 
 
 # --------------------------------------------------------------------------- #

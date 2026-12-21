@@ -183,6 +183,46 @@ class SuggestionsRead(BaseModel):
     fact_checks: list[FactCheckRead] = []
 
 
+class QualityCriterionRead(BaseModel):
+    key: str
+    label: str
+    score: float = Field(ge=0)
+    max: int = Field(gt=0)
+    rule_fraction: float = Field(ge=0, le=1)
+    rule_comment: str
+    ai_grade: int | None = Field(default=None, ge=0, le=4)
+    ai_comment: str | None = None
+
+
+class RecommendationRead(BaseModel):
+    category: str
+    severity: Literal["high", "medium"]
+    message: str
+    applied: bool = False
+
+
+class OptimizeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Sans sélection explicite, toutes les recommandations en attente sont retenues.
+    categories: list[str] | None = Field(default=None, min_length=1, max_length=6)
+
+    @field_validator("categories")
+    @classmethod
+    def _unique(cls, categories: list[str] | None) -> list[str] | None:
+        if categories and len(set(categories)) != len(categories):
+            raise ValueError("Choisissez chaque critère une seule fois.")
+        return categories
+
+
+class QualityScoreRead(BaseModel):
+    total: float = Field(ge=0, le=100)
+    rubric_version: str
+    method: Literal["rules", "hybrid"]
+    criteria: list[QualityCriterionRead]
+    recommendations: list[RecommendationRead] = Field(default_factory=list)
+
+
 class VersionRead(BaseModel):
     id: uuid.UUID
     version_no: int
@@ -204,6 +244,8 @@ class VersionRead(BaseModel):
     fact_checks: list[FactCheckRead] = []
     # Mots-clés et hashtags proposés pour cette version (M4), s'ils ont été demandés.
     suggestions: SuggestionsRead | None = None
+    # M5. Les anciennes versions peuvent ne pas encore avoir de note.
+    quality_score: QualityScoreRead | None = None
     # Compteur de caractères : longueur, limite du réseau, et ce qui est compté
     # (« body » : le corps ; « post » : la publication entière, pour X).
     char_count: int = 0

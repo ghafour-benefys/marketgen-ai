@@ -19,7 +19,11 @@ VARIANT_LABELS = {
     "promotional": "Promotionnelle",
 }
 VARIANT_ORDER = list(VARIANT_LABELS)
-SOURCE_LABELS = {"generated": "générée par l'IA", "manual": "modifiée à la main"}
+SOURCE_LABELS = {
+    "generated": "générée par l'IA",
+    "manual": "modifiée à la main",
+    "optimized": "optimisée avec l’IA",
+}
 # Émojis et pictogrammes : absents des polices du PDF.
 _PICTOGRAMS = re.compile(
     "[\U0001f000-\U0001faff☀-➿⬀-⯿️‍\U000e0020-\U000e007f]"

@@ -251,26 +251,163 @@ def _edit_form(content: dict[str, Any]) -> dict[str, Any] | None:
     return shell.call(api.update_content, content_id, payload)
 
 
+def best_variant_id(contents: list[dict[str, Any]], platform: str) -> str | None:
+    """Ne classer que trois variantes évaluées selon le même barème et la même méthode."""
+    variants = [item for item in contents if item["platform"] == platform]
+    scores = [item["version"].get("quality_score") for item in variants]
+    if len(scores) != 3 or not all(scores):
+        return None
+    if len({(score["method"], score["rubric_version"]) for score in scores}) != 1:
+        return None
+    totals = [score["total"] for score in scores]
+    highest = max(totals)
+    return variants[totals.index(highest)]["id"] if totals.count(highest) == 1 else None
+
+
+def _points(value: float) -> str:
+    return f"{value:g}".replace(".", ",")
+
+
+def _score_change(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
+    """Un changement de méthode ou de barème ne permet pas de mesurer un progrès."""
+    if not before or not after:
+        return ""
+    if any(before[key] != after[key] for key in ("method", "rubric_version")):
+        return ""
+    delta = round(after["total"] - before["total"], 2)
+    change = f"{delta:+g}".replace(".", ",") if delta else "stable"
+    return f"{_points(before['total'])}/100 → {_points(after['total'])}/100 ({change})"
+
+
+def _history_score(score: dict[str, Any] | None) -> str:
+    if not score:
+        return ""
+    method = "Règles + IA" if score["method"] == "hybrid" else "Règles seules"
+    return ui.badge(f"{_points(score['total'])}/100 · {method}", "indigo")
+
+
+def _criterion_html(criterion: dict[str, Any]) -> str:
+    points, limit = criterion["score"], criterion["max"]
+    comment = criterion.get("ai_comment")
+    feedback = f'<div dir="auto"><strong>IA</strong> · {escape(comment)}</div>' if comment else ""
+    return (
+        '<div class="mg-criterion">'
+        f'<div class="mg-criterion-head"><span>{escape(criterion["label"])}</span>'
+        f'<span dir="ltr">{_points(points)}/{limit}</span></div>'
+        f'<div class="mg-criterion-track"><div style="width:{100 * points / limit:.1f}%">'
+        "</div></div>"
+        f'<div dir="auto">{escape(criterion["rule_comment"])}</div>{feedback}</div>'
+    )
+
+
+def _quality_panel(content: dict[str, Any], scope: str) -> dict[str, Any] | None:
+    version = content["version"]
+    score = version.get("quality_score")
+    hybrid = score and score["method"] == "hybrid"
+    title = "Qualité · Version non évaluée"
+    if score:
+        method = "40 % règles · 60 % IA" if hybrid else "Règles seules"
+        title = f"Qualité · **{_points(score['total'])}/100** · {method}"
+    with st.expander(title, icon=":material/analytics:"):
+        if score:
+            ui.render("".join(_criterion_html(item) for item in score["criteria"]))
+            if score.get("recommendations") == []:
+                ui.muted("Chaque critère atteint au moins 60 % de son maximum.")
+        ui.muted("Ce score estime la qualité éditoriale. Il ne prédit pas l’engagement.")
+        if not hybrid and st.button(
+            "Compléter avec l’IA" if score else "Évaluer avec l’IA",
+            key=f"analyze_{scope}_{version['id']}",
+            icon=":material/auto_awesome:",
+        ):
+            with st.spinner("Évaluation de cette version…"):
+                result = shell.call(api.analyze_version, version["id"])
+            if result:
+                return {**content, "version": {**version, "quality_score": result}}
+    if score and score.get("recommendations"):
+        return _recommendations(content, scope)
+    return None
+
+
+def _recommendations(content: dict[str, Any], scope: str) -> dict[str, Any] | None:
+    """Une sélection par critère, même si plusieurs conseils portent sur le même point."""
+    version = content["version"]
+    score = version["quality_score"]
+    criteria = {item["key"]: item for item in score["criteria"]}
+    pending = sorted(score["recommendations"], key=lambda item: item["severity"] != "high")
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in pending:
+        if not item["applied"]:
+            grouped.setdefault(item["category"], []).append(item)
+    if not grouped:
+        return None
+
+    key = f"{scope}_{version['id']}_{score['method']}"
+    with st.expander(f"Recommandations · **{len(grouped)}**", icon=":material/tips_and_updates:"):
+        ui.muted("Cochez les critères à retravailler. L’IA créera une nouvelle version.")
+        selected = []
+        for category, advice in grouped.items():
+            criterion = criteria[category]
+            points = f"{_points(criterion['score'])}/{criterion['max']}"
+            priority = "haute" if advice[0]["severity"] == "high" else "moyenne"
+            if st.checkbox(
+                f"**{criterion['label']}** · {points} · Priorité {priority}",
+                value=True,
+                key=f"recommend_{key}_{category}",
+            ):
+                selected.append(category)
+            for item in advice:
+                ui.muted(item["message"])
+        if not st.button(
+            "Optimiser avec l’IA",
+            key=f"optimize_{key}",
+            icon=":material/auto_fix_high:",
+            disabled=not selected,
+        ):
+            return None
+        with st.spinner("Réécriture ciblée et évaluation de la nouvelle version…"):
+            updated = shell.call(api.optimize_version, version["id"], selected)
+        if updated:
+            st.session_state[f"panel_{content['id']}"] = None
+            new_version = updated["version"]
+            change = _score_change(score, new_version.get("quality_score"))
+            message = f"Version {new_version['version_no']} enregistrée."
+            shell.flash(f"{message} {change}" if change else message)
+        return updated
+
+
 def _history(content: dict[str, Any]) -> None:
     versions = shell.call(api.list_versions, content["id"], default=[])
     current_id = content["version"]["id"]
+    scores = {item["version_no"]: item.get("quality_score") for item in versions}
     blocks = []
     for version in versions:
         is_current = version["id"] == current_id
-        source_color = "violet" if version["source"] == "generated" else "orange"
+        score = version.get("quality_score")
+        source_color = "orange" if version["source"] == "manual" else "violet"
+        change = ""
+        if version["source"] == "optimized":
+            change = _score_change(scores.get(version["version_no"] - 1), score)
+        used = ""
+        if score:
+            applied = {
+                item["category"] for item in score.get("recommendations", []) if item["applied"]
+            }
+            labels = [c["label"] for c in score["criteria"] if c["key"] in applied]
+            if labels:
+                used = "Critères retenus pour la réécriture · " + ", ".join(labels)
         blocks.append(
             f"""
             <div class="mg-version{" current" if is_current else ""}">
                 <div class="mg-version-head">
                     {ui.badge(f"Version {version['version_no']}", "indigo")}
                     {ui.badge(SOURCES.get(version["source"], version["source"]), source_color)}
+                    {_history_score(score)}
                     {ui.badge("Version courante", "vert") if is_current else ""}
                     <span class="mg-variant-date">{_date(version["created_at"])}</span>
                 </div>
-                <div {_direction(content["language"])}>
-                    <div class="mg-version-hook">{escape(version["hook"])}</div>
-                    <div class="mg-version-body">{_multiline(version["body"])}</div>
-                </div>
+                {f'<div class="mg-muted">Évolution du score · {change}</div>' if change else ""}
+                {text_html(version, content["language"])}
+                {f'<div class="mg-muted">{escape(used)}</div>' if used else ""}
             </div>
             """
         )
@@ -494,10 +631,9 @@ def _image_panel(content: dict[str, Any], scope: str) -> None:
 
 
 def variant_card(
-    content: dict[str, Any], *, scope: str, show_platform: bool = False
+    content: dict[str, Any], *, scope: str, show_platform: bool = False, best_score: bool = False
 ) -> dict[str, Any] | None:
-    """Carte d'une variante. Renvoie le contenu mis à jour après une régénération ou une
-    édition, sinon None. `scope` distingue les pages (clés de widgets uniques)."""
+    """Renvoie le contenu mis à jour après régénération, édition, évaluation ou optimisation."""
     version, content_id = content["version"], content["id"]
     label, color = VARIANTS.get(content["variant_type"], (content["variant_type"], "gris"))
     panel = st.session_state.get(f"panel_{content_id}")
@@ -510,7 +646,7 @@ def variant_card(
             f'<span class="mg-badge mg-badge-gris">{ui.icon(icon_name)}&nbsp;'
             f"{escape(platform_label(content['platform']))}</span>"
         )
-    source_color = "violet" if version["source"] == "generated" else "orange"
+    source_color = "orange" if version["source"] == "manual" else "violet"
     warnings = "".join(
         f'<div class="mg-variant-warning">{ui.icon("exclamation-triangle")}'
         f"<span>{escape(warning)}.</span></div>"
@@ -524,6 +660,7 @@ def variant_card(
                 <div class="mg-variant-meta">
                     {platform_badge}
                     {ui.badge(label, color)}
+                    {ui.badge("Meilleur score", "vert") if best_score else ""}
                     {ui.badge(f"Version {version['version_no']}", "gris")}
                     {ui.badge(SOURCES.get(version["source"], version["source"]), source_color)}
                     <span class="mg-variant-date">{_date(version["created_at"])}</span>
@@ -535,6 +672,9 @@ def variant_card(
             </div>
             """
         )
+        updated = _quality_panel(content, scope)
+        if updated:
+            return updated
         with st.container(key=f"variantactions_{scope}_{content_id}", horizontal=True):
             copy_button(plain_text(content), f"{scope}_{content_id}")
             regenerate = st.button(
@@ -585,7 +725,7 @@ def variant_card(
                 st.rerun()
 
         if regenerate:
-            with st.spinner("Rédaction d'une nouvelle version…"):
+            with st.spinner("Rédaction et évaluation d'une nouvelle version…"):
                 updated = shell.call(api.regenerate_content, content_id)
             if updated:
                 st.session_state[f"panel_{content_id}"] = None

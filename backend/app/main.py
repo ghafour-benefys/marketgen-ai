@@ -12,6 +12,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.brands.router import router as brands_router
 from app.modules.calendar.router import router as calendar_router
 from app.modules.content.router import router as content_router
+from app.modules.content.service import StaleVersion
 from app.modules.social.meta import SocialError
 from app.modules.social.router import router as social_router
 
@@ -50,6 +51,11 @@ def create_app() -> FastAPI:
     @app.exception_handler(SocialError)
     async def social_error_handler(_: Request, error: SocialError) -> JSONResponse:
         return JSONResponse(status_code=error.status_code, content={"detail": error.message})
+
+    @app.exception_handler(StaleVersion)
+    async def stale_version_handler(_: Request, error: StaleVersion) -> JSONResponse:
+        detail = "Le texte ou sa note a changé. Rouvrez le contenu depuis la Bibliothèque."
+        return JSONResponse(status_code=409, content={"detail": detail})
 
     @app.exception_handler(MailerError)
     async def mailer_error_handler(_: Request, error: MailerError) -> JSONResponse:

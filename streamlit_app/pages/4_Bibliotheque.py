@@ -70,7 +70,9 @@ if contents:
             "Un seul fichier, rangé par réseau puis par angle, avec les avertissements "
             "« À vérifier avant publication ». Le PDF inclut les images déjà créées."
         )
-        signature = (brand["id"], platform, query.strip(), len(contents))
+        # Une optimisation remplace le texte courant sans changer le nombre de contenus.
+        version_ids = tuple(item["version"]["id"] for item in contents)
+        signature = (brand["id"], platform, query.strip(), version_ids)
         if st.session_state.get("library_export_for") != signature:
             st.session_state.pop("library_export", None)
         if st.button("Préparer l'export", key="library_export_prepare", icon=":material/draft:"):
@@ -102,5 +104,13 @@ with st.container(key="grid_library"):
     for start in range(0, len(contents), 2):
         for column, content in zip(st.columns(2), contents[start : start + 2], strict=False):
             with column:
-                if variant_card(content, scope="library", show_platform=True):
+                updated = variant_card(content, scope="library", show_platform=True)
+                if updated:
+                    # Garder la version et son score à jour au retour dans le Studio.
+                    studio = st.session_state.get("studio_results")
+                    if studio and studio["brand_id"] == brand["id"]:
+                        for index, item in enumerate(studio["contents"]):
+                            if item["id"] == updated["id"]:
+                                studio["contents"][index] = updated
+                                break
                     st.rerun()  # relit la liste avec la nouvelle version

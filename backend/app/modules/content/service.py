@@ -10,8 +10,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import facts
-from app.ai.errors import AIOutputError
+from app.ai.errors import AIError, AIOutputError, AIQuotaError
 from app.ai.gateway import AIGateway, run_with_timeout
+from app.ai.quota import check_ai_budget, enforce_ai_quota
 from app.ai.rules import (
     LengthViolation,
     PlatformRules,
@@ -20,10 +21,13 @@ from app.ai.rules import (
     length_violations,
     script_problems,
 )
+from app.core.config import get_settings
 from app.core.enums import CalendarStatus
 from app.core.planned_models import CalendarEntry
+from app.modules.auth.models import User
 from app.modules.brands import service as brands_service
 from app.modules.brands.models import Brand
+from app.modules.content import optimization, quality
 from app.modules.content.models import Brief, Content, ContentImage, ContentVersion
 from app.modules.content.schemas import (
     VARIANT_TYPES,
@@ -34,6 +38,8 @@ from app.modules.content.schemas import (
     GeneratedBatch,
     GeneratedVariant,
     KeywordSet,
+    QualityScoreRead,
+    RecommendationRead,
     SuggestionsRead,
     VersionRead,
 )
@@ -82,6 +88,10 @@ class NotFoundError(Exception):
     """Ressource absente ou appartenant à un autre utilisateur (-> 404)."""
 
 
+class StaleVersion(Exception):
+    """Le texte ou son évaluation a changé pendant la préparation de la révision."""
+
+
 # --------------------------------------------------------------------------- #
 # Accès et autorisations
 # --------------------------------------------------------------------------- #
@@ -102,6 +112,14 @@ async def get_owned_content(db: AsyncSession, content_id: uuid.UUID, user_id: uu
         raise NotFoundError
     brief, brand = await get_owned_brief(db, content.brief_id, user_id)
     return content, brief, brand
+
+
+async def get_owned_version(db: AsyncSession, version_id: uuid.UUID, user_id: uuid.UUID):
+    version = await db.get(ContentVersion, version_id)
+    if version is None:
+        raise NotFoundError
+    content, brief, brand = await get_owned_content(db, version.content_id, user_id)
+    return version, content, brief, brand
 
 
 async def count_for_owner(db: AsyncSession, owner_id: uuid.UUID) -> dict[str, int]:
@@ -158,6 +176,7 @@ class PlatformGeneration:
     overflow_after: list[LengthViolation] = field(default_factory=list)
     script_regenerated: bool = False  # des mots mélangeaient deux alphabets
     mixed_words_after: list[str] = field(default_factory=list)
+    judgments: dict[str, quality.Judgment] = field(default_factory=dict)
 
 
 def build_context(
@@ -365,7 +384,10 @@ async def load_fact_sources(db: AsyncSession, brand_id: uuid.UUID) -> FactSource
 
 
 def _version_read(
-    version: ContentVersion, platform: str, source: facts.FactSource | None = None
+    version: ContentVersion,
+    platform: str,
+    source: facts.FactSource | None = None,
+    score: QualityScoreRead | None = None,
 ) -> VersionRead:
     extras = version.extras or {}
     read = VersionRead(
@@ -382,6 +404,7 @@ def _version_read(
         keywords=list(version.keywords or []),
         source=version.source,
         created_at=version.created_at,
+        quality_score=score,
     )
     rules = get_rules(platform)
     read.warnings = [
@@ -430,6 +453,7 @@ def _content_read(
     version_count: int,
     sources: FactSources,
     has_image: bool = False,
+    score: QualityScoreRead | None = None,
 ) -> ContentRead:
     return ContentRead(
         id=content.id,
@@ -442,7 +466,7 @@ def _content_read(
         title=content.title,
         created_at=content.created_at,
         version_count=version_count,
-        version=_version_read(version, content.platform, sources.for_brief(brief)),
+        version=_version_read(version, content.platform, sources.for_brief(brief), score),
         has_image=has_image,
     )
 
@@ -456,8 +480,15 @@ async def read_content(db: AsyncSession, content: Content, brief: Brief) -> Cont
     image = await db.execute(
         select(ContentImage.id).where(ContentImage.content_id == content.id)
     )
+    scores = await quality.load_scores(db, [version.id])
     return _content_read(
-        content, version, brief, count.scalar_one(), sources, image.first() is not None
+        content,
+        version,
+        brief,
+        count.scalar_one(),
+        sources,
+        has_image=image.first() is not None,
+        score=scores.get(version.id),
     )
 
 
@@ -489,7 +520,8 @@ async def list_contents(
                 ContentVersion.cta.ilike(pattern),
             )
         )
-    rows = await db.execute(statement)
+    rows = (await db.execute(statement)).all()
+    scores = await quality.load_scores(db, [row[1].id for row in rows])
     sources = await load_fact_sources(db, brand_id)
     illustrated = set(
         (
@@ -501,7 +533,10 @@ async def list_contents(
             )
         ).scalars()
     )
-    return [_content_read(*row, sources, row[0].id in illustrated) for row in rows.all()]
+    return [
+        _content_read(*row, sources, row[0].id in illustrated, scores.get(row[1].id))
+        for row in rows
+    ]
 
 
 async def list_versions(db: AsyncSession, content: Content, brief: Brief) -> list[VersionRead]:
@@ -511,7 +546,12 @@ async def list_versions(db: AsyncSession, content: Content, brief: Brief) -> lis
         .where(ContentVersion.content_id == content.id)
         .order_by(ContentVersion.version_no.desc())
     )
-    return [_version_read(version, content.platform, source) for version in rows.scalars()]
+    versions = rows.scalars().all()
+    scores = await quality.load_scores(db, [version.id for version in versions])
+    return [
+        _version_read(version, content.platform, source, scores.get(version.id))
+        for version in versions
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -535,14 +575,25 @@ def _variant_fields(variant: GeneratedVariant | VersionRead) -> dict[str, Any]:
     }
 
 
+async def _lock_current(db: AsyncSession, content: Content, expected_id: uuid.UUID) -> None:
+    """Vérifie la version de départ avant toute écriture sur un contenu existant."""
+    current = await db.scalar(
+        select(Content.current_version_id).where(Content.id == content.id).with_for_update()
+    )
+    if current != expected_id:
+        raise StaleVersion
+
+
 async def _add_version(
     db: AsyncSession,
     content: Content,
     fields: dict[str, Any],
     *,
     source: str,
+    context: dict[str, Any],
+    judgment: quality.Judgment | None = None,
     llm_call_id: uuid.UUID | None = None,
-) -> ContentVersion:
+) -> tuple[ContentVersion, QualityScoreRead]:
     """Ajoute une version et en fait la version courante du contenu."""
     last = await db.execute(
         select(func.max(ContentVersion.version_no)).where(ContentVersion.content_id == content.id)
@@ -558,7 +609,11 @@ async def _add_version(
     await db.flush()
     content.current_version_id = version.id
     content.title = fields["hook"][:255]
-    return version
+    score = quality.compute_score(
+        _version_read(version, content.platform), content.platform, context, judgment
+    )
+    quality.save_score(db, version.id, score)
+    return version, score
 
 
 async def _generation_context(db: AsyncSession, brief: Brief, brand) -> dict[str, Any]:
@@ -586,28 +641,105 @@ async def _generation_context(db: AsyncSession, brief: Brief, brand) -> dict[str
     )
 
 
-async def generate_brief(
-    db: AsyncSession, gateway: AIGateway, brief: Brief, brand, user_id: uuid.UUID
-) -> list[ContentRead]:
-    """Génère 3 variantes pour chaque plateforme du brief et les enregistre.
-
-    Un appel au modèle par plateforme, exécutés en parallèle, le tout borné par le
-    délai configuré. Rien n'est enregistré si une plateforme échoue.
-    """
+async def analyze_version(
+    db: AsyncSession, gateway: AIGateway, version_id: uuid.UUID, user: User
+) -> QualityScoreRead:
+    """Évalue la version demandée, même si une version plus récente existe."""
+    version, content, brief, brand = await get_owned_version(db, version_id, user.id)
+    cached = (await quality.load_scores(db, [version_id])).get(version_id)
+    if cached and cached.method == "hybrid":
+        return cached
+    # Une note déjà enregistrée reste consultable même si le quota est épuisé.
+    await enforce_ai_quota(user, db)
     context = await _generation_context(db, brief, brand)
-    await db.commit()  # libère la connexion pendant les appels au modèle
+    read = _version_read(version, content.platform)
+    await db.commit()
+    judgments = await run_with_timeout(
+        quality.judge(gateway, context, content.platform, [read], user.id)
+    )
+    score = quality.compute_score(read, content.platform, context, judgments[0])
+    saved = await quality.save_analysis(db, version_id, score)
+    if saved is None:
+        raise NotFoundError
+    return saved
 
-    variant_types = list(VARIANT_TYPES)
+
+async def _generate(
+    db: AsyncSession,
+    gateway: AIGateway,
+    context: dict[str, Any],
+    platforms: list[str],
+    variant_types: list[str],
+    user_id: uuid.UUID,
+    analyze: bool,
+    previous: dict[str, Any] | None = None,
+) -> list[PlatformGeneration]:
+    """La génération est prioritaire. L'analyse utilise uniquement le délai restant."""
+    await db.commit()  # libère la connexion pendant les appels au modèle
+    deadline = asyncio.get_running_loop().time() + get_settings().llm_timeout_seconds
     generations = await run_with_timeout(
         asyncio.gather(
             *(
-                generate_for_platform(gateway, context, platform, variant_types, user_id)
-                for platform in brief.platforms
+                generate_for_platform(gateway, context, platform, variant_types, user_id, previous)
+                for platform in platforms
             )
         )
     )
+    if analyze:
+        await _assess_generations(db, gateway, context, generations, user_id, deadline)
+    return generations
 
-    created: list[tuple[Content, ContentVersion]] = []
+
+async def _assess_generations(
+    db: AsyncSession,
+    gateway: AIGateway,
+    context: dict[str, Any],
+    generations: list[PlatformGeneration],
+    user_id: uuid.UUID,
+    deadline: float,
+) -> None:
+    """Complète les notes locales si le budget et le délai le permettent encore."""
+    if asyncio.get_running_loop().time() >= deadline:
+        return
+    try:
+        await check_ai_budget(db, user_id, calls=len(generations))
+    except AIQuotaError:
+        return
+    await db.commit()
+
+    async def assess(batch: PlatformGeneration) -> None:
+        try:
+            async with asyncio.timeout_at(deadline):
+                judgments = await quality.judge(
+                    gateway, context, batch.platform, batch.variants, user_id
+                )
+        except (AIError, TimeoutError) as exc:
+            logger.warning("Note locale pour %s (%s)", batch.platform, type(exc).__name__)
+            return
+        batch.judgments = {
+            variant.variant_type: judgment
+            for variant, judgment in zip(batch.variants, judgments, strict=True)
+        }
+
+    await asyncio.gather(*(assess(batch) for batch in generations))
+
+
+async def generate_brief(
+    db: AsyncSession,
+    gateway: AIGateway,
+    brief: Brief,
+    brand: Brand,
+    user_id: uuid.UUID,
+    *,
+    analyze: bool = False,
+) -> list[ContentRead]:
+    """Génère les variantes de toutes les plateformes avant de les enregistrer ensemble."""
+    context = await _generation_context(db, brief, brand)
+    generations = await _generate(
+        db, gateway, context, brief.platforms, list(VARIANT_TYPES), user_id, analyze
+    )
+
+    created: list[tuple[Content, ContentVersion, QualityScoreRead]] = []
     for generation in generations:
         for variant in generation.variants:
             content = Content(
@@ -618,46 +750,125 @@ async def generate_brief(
             )
             db.add(content)
             await db.flush()
-            version = await _add_version(
+            version, score = await _add_version(
                 db,
                 content,
                 _variant_fields(variant),
                 source="generated",
+                context=context,
+                judgment=generation.judgments.get(variant.variant_type),
                 llm_call_id=generation.llm_call_id,
             )
-            created.append((content, version))
+            created.append((content, version, score))
     await db.commit()
     sources = await load_fact_sources(db, brief.brand_id)
-    return [_content_read(content, version, brief, 1, sources) for content, version in created]
+    return [
+        _content_read(content, version, brief, 1, sources, score=score)
+        for content, version, score in created
+    ]
 
 
 async def regenerate_content(
-    db: AsyncSession, gateway: AIGateway, content: Content, brief: Brief, brand, user_id: uuid.UUID
+    db: AsyncSession,
+    gateway: AIGateway,
+    content: Content,
+    brief: Brief,
+    brand: Brand,
+    user_id: uuid.UUID,
+    *,
+    analyze: bool = False,
 ) -> ContentRead:
     """Nouvelle version, générée, de la même variante."""
     context = await _generation_context(db, brief, brand)
     current = await db.get(ContentVersion, content.current_version_id)
     previous = _variant_fields(_version_read(current, content.platform)) if current else None
-    await db.commit()
-
-    generation = await run_with_timeout(
-        generate_for_platform(
-            gateway, context, content.platform, [content.variant_type], user_id, previous
-        )
+    (generation,) = await _generate(
+        db, gateway, context, [content.platform], [content.variant_type], user_id, analyze, previous
     )
+    await _lock_current(db, content, content.current_version_id)
     await _add_version(
         db,
         content,
         _variant_fields(generation.variants[0]),
         source="generated",
+        context=context,
+        judgment=generation.judgments.get(content.variant_type),
         llm_call_id=generation.llm_call_id,
     )
     await db.commit()
     return await read_content(db, content, brief)
 
 
+async def list_recommendations(
+    db: AsyncSession, version: ContentVersion
+) -> list[RecommendationRead]:
+    score = (await quality.load_scores(db, [version.id])).get(version.id)
+    return score.recommendations if score else []
+
+
+async def optimize_version(
+    db: AsyncSession,
+    gateway: AIGateway,
+    version: ContentVersion,
+    content: Content,
+    brief: Brief,
+    brand: Brand,
+    user: User,
+    categories: list[str] | None,
+) -> ContentRead:
+    """Révise la version affichée et enregistre ensemble le texte, sa note et les conseils."""
+    if content.current_version_id != version.id:
+        raise StaleVersion
+    score = (await quality.load_scores(db, [version.id])).get(version.id)
+    selected = optimization.select_recommendations(score, categories)
+    await enforce_ai_quota(user, db)
+    context = await _generation_context(db, brief, brand)
+    original = _version_read(version, content.platform)
+    await db.commit()
+
+    deadline = asyncio.get_running_loop().time() + get_settings().llm_timeout_seconds
+    result = await run_with_timeout(
+        optimization.rewrite(
+            gateway,
+            context,
+            content.platform,
+            content.variant_type or "informative",
+            original,
+            selected,
+            user.id,
+        )
+    )
+    revised = result.output.variants[0]
+    batch = PlatformGeneration(content.platform, [revised], result.llm_call_id)
+    if score.method == "hybrid":
+        await _assess_generations(db, gateway, context, [batch], user.id, deadline)
+
+    # Aucun verrou pendant les appels IA. Une autre édition ou analyse peut avoir abouti.
+    await _lock_current(db, content, version.id)
+    await db.scalar(
+        select(ContentVersion.id).where(ContentVersion.id == version.id).with_for_update()
+    )
+    latest = (await quality.load_scores(db, [version.id])).get(version.id)
+    if latest != score:
+        raise StaleVersion
+    await quality.mark_applied(
+        db, version.id, score.recommendations, {item.category for item in selected}
+    )
+    await _add_version(
+        db,
+        content,
+        _variant_fields(revised),
+        source="optimized",
+        context=context,
+        judgment=batch.judgments.get(revised.variant_type),
+        llm_call_id=result.llm_call_id,
+    )
+    await db.commit()
+    return await read_content(db, content, brief)
+
+
 async def update_content(
-    db: AsyncSession, content: Content, brief: Brief, payload: ContentUpdate
+    db: AsyncSession, content: Content, brief: Brief, brand: Brand, payload: ContentUpdate
 ) -> ContentRead:
     """Édition manuelle : crée une nouvelle version (source « manual »)."""
     current = await db.get(ContentVersion, content.current_version_id)
@@ -668,7 +879,9 @@ async def update_content(
         if value is not None or name in optional  # seuls ces champs peuvent être vidés
     }
     merged = _version_read(current, content.platform).model_copy(update=changes)
-    await _add_version(db, content, _variant_fields(merged), source="manual")
+    context = await _generation_context(db, brief, brand)
+    await _lock_current(db, content, current.id)
+    await _add_version(db, content, _variant_fields(merged), source="manual", context=context)
     await db.commit()
     return await read_content(db, content, brief)
 
