@@ -1,0 +1,13 @@
+# Seul ce port local doit servir de cible au tunnel HTTPS pour les essais Meta.
+services:
+  social-proxy:
+    build: ./backend
+    restart: unless-stopped
+    command: uvicorn app.social_proxy:app --host 0.0.0.0 --port 8080 --no-access-log
+    environment:
+      SOCIAL_INTERNAL_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${SOCIAL_PROXY_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy

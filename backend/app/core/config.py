@@ -108,6 +108,8 @@ class Settings(BaseSettings):
     # Adresse publique de cette API (ex. https://api.exemple.com) : Instagram y télécharge
     # l'image à publier. Vide : publication Instagram désactivée.
     public_api_url: str | None = None
+    # Origine HTTPS du relais de développement. Ne remplace pas les URL de production.
+    social_public_url: str | None = None
 
     # Fuseau horaire des dates affichées dans les exports (nom IANA).
     app_timezone: str = "Africa/Casablanca"

@@ -88,6 +88,7 @@ docker compose restart streamlit
 | `CLOUDFLARE_IMAGE_MODEL` | Modèle d'image, par défaut `@cf/black-forest-labs/flux-1-schnell` |
 | `APP_TIMEZONE` | Fuseau des dates du calendrier et des exports, par défaut `Africa/Casablanca` |
 | `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI` | Facultatif : application Meta pour publier sur Facebook et Instagram. Vides : publication directe désactivée |
+| `META_LOGIN_CONFIG_ID` | Pour Facebook Login for Business, identifiant de la configuration qui définit les autorisations. Laissez ce champ vide pour Facebook Login classique. |
 | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI` | Facultatif : connexion directe avec un compte Instagram, sans Page Facebook. Vides : bouton « Se connecter avec Instagram » grisé |
 | `PUBLIC_API_URL` | Adresse publique de l'API en HTTPS ; obligatoire pour publier sur Instagram |
 | `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL` | Fournisseur de secours Groq (API compatible OpenAI). Clé vide = ignoré |
@@ -325,29 +326,85 @@ Le bouton **Publier** d'un contenu Facebook ou Instagram envoie ensuite la versi
 
 - **Se connecter avec Instagram** : l'utilisateur s'identifie sur instagram.com avec son
   compte professionnel (Business ou Créateur) et le compte est relié à la marque, sans Page
-  Facebook. Prérequis : `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` et
-  `INSTAGRAM_REDIRECT_URI`, pris dans la rubrique Instagram de l'application Meta
-  (« API setup with Instagram login »). L'autorisation dure 60 jours et se prolonge à
-  chaque publication.
+  Facebook. Renseignez `INSTAGRAM_APP_ID` et `INSTAGRAM_APP_SECRET` depuis la rubrique
+  Instagram de votre application Meta, puis déclarez l’adresse de retour indiquée dans
+  **Réseaux**. L’application tente de prolonger le jeton à l’approche de son échéance.
 - **Se connecter avec Facebook** : relie une Page et, s'il existe, le compte Instagram
   professionnel relié à cette Page.
 - Aucun mot de passe Instagram ou Facebook n'est saisi dans MarketGen AI. Tant qu'une
   connexion n'est pas renseignée dans `.env`, son bouton reste grisé.
-- **Prérequis Facebook** : une application Meta (`META_APP_ID`, `META_APP_SECRET`) dont les « URI de
-  redirection OAuth valides » contiennent `META_REDIRECT_URI`. En mode développement, seuls
-  les administrateurs et testeurs de l'application peuvent se connecter ; l'ouvrir à
-  d'autres comptes exige la validation de Meta pour `pages_manage_posts` et
-  `instagram_content_publish`.
+- Pour Facebook, renseignez `META_APP_ID` et `META_APP_SECRET`. Déclarez dans Meta
+  l’URI de redirection affichée dans **Réseaux**. Le compte doit pouvoir gérer
+  [la Page choisie](https://www.postman.com/meta/facebook/request/bqfxwbp/get-access-tokens-of-pages-you-manage).
+  La liste exclut les Pages pour lesquelles Meta ne renvoie pas de jeton d’accès.
 - **Facebook** : texte seul, ou texte et image si l'image du contenu existe.
-- **Instagram** : image obligatoire. Instagram la télécharge depuis Internet, en JPEG, par
-  un lien signé valable 20 minutes : il faut donc `PUBLIC_API_URL`, c'est-à-dire un serveur en ligne.
-- **Garde-fous** : un texte portant des avertissements ne part qu'après confirmation ;
-  chaque envoi, réussi ou refusé, est enregistré ; les jetons Meta sont chiffrés en base et
-  ne sont jamais envoyés au navigateur ; chaque réseau se délie séparément.
+- **Instagram** exige une image. Le lien JPEG signé reste accessible pendant 20 minutes
+  au maximum et devient inutilisable si le visuel est remplacé. Configurez
+  `PUBLIC_API_URL` en production ou le relais local décrit ci-dessous.
+- Si la version a changé depuis la relecture, rouvrez le contenu avant l’envoi.
+  Si l’image appartient à une ancienne version, vérifiez l’aperçu puis confirmez son
+  utilisation ou refaites le visuel. Les jetons Meta sont chiffrés en base et chaque
+  réseau peut être délié séparément.
 - Une entrée de calendrier « planifiée » passe à « publiée » quand son contenu est publié.
-- **Non essayé avec un vrai compte Meta** : le code suit la documentation de Meta (API
-  Graph et « Instagram API with Instagram Login ») et passe ses tests face à de faux
-  serveurs.
+- Les tests automatisés simulent les réponses de Meta. Une connexion réelle nécessite
+  l’autorisation de la personne qui gère le compte.
+
+#### Relier les comptes depuis localhost
+
+Laissez l’interface et l’API privées. Le relais permet le retour de connexion vers
+`http://localhost:8501/Reseaux`, la lecture des JPEG signés et le contrôle `/health`.
+Ouvrez MarketGen AI avec **localhost**, sur le même PC et dans le même navigateur
+pendant tout le parcours. Les identifiants de l’application restent dans le fichier
+`.env` du serveur. Ne partagez ni les secrets ni les adresses de retour contenant un code.
+
+1. Lancez le projet avec le relais depuis la racine du dépôt, après la configuration
+   initiale décrite dans [Démarrage](#démarrage).
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.social.yml up -d --build
+   ```
+
+   Si vous lancez déjà FastAPI sur le port 8000 et Streamlit sur le port 8501 sans
+   Docker, ouvrez un terminal dans `backend` et lancez seulement le relais.
+
+   ```sh
+   python -m uvicorn app.social_proxy:app --host 127.0.0.1 --port 8080 --no-access-log
+   ```
+
+2. Vérifiez que [le relais local](http://127.0.0.1:8080/health) indique
+   `marketgen-social`. Pour un essai, utilisez par exemple
+   [Quick Tunnels de Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+   avec la commande suivante. Gardez le terminal ouvert. Dirigez le tunnel uniquement
+   vers le port du relais, jamais vers PostgreSQL, Streamlit ou l’API complète.
+
+   ```sh
+   cloudflared tunnel --url http://127.0.0.1:8080
+   ```
+
+3. Dans le fichier `.env` chargé par l’API, définissez `SOCIAL_PUBLIC_URL` avec
+   l’origine HTTPS obtenue, sans chemin. Avec Compose, utilisez le fichier à la racine.
+   Renseignez `META_APP_ID` et `META_APP_SECRET` pour une Page Facebook, ou
+   `INSTAGRAM_APP_ID` et `INSTAGRAM_APP_SECRET` pour une connexion Instagram directe.
+   Les deux connexions peuvent coexister. Relancez FastAPI ou recréez son conteneur.
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.social.yml up -d --force-recreate api
+   ```
+
+4. Dans **Réseaux → Configuration Meta**, copiez l’adresse de retour affichée
+   (`https://<hôte-du-tunnel>/Reseaux`) dans les URI de redirection de chaque connexion
+   utilisée sur [Meta for Developers](https://developers.facebook.com/apps/). Cette option
+   remplace les deux adresses de retour et la base des images pendant les essais.
+   Vérifiez que l’adresse publique suivie de `/health` répond aussi depuis Internet.
+   Si le tunnel change d’adresse, répétez les étapes 3 et 4.
+
+5. Sélectionnez la marque, connectez le compte puis choisissez la Page si nécessaire.
+   Revenez dans **Réseaux** et cliquez sur **Actualiser**. Dans **Studio** ou
+   **Bibliothèque**, vérifiez la destination et le visuel avant **Publier maintenant**.
+   Ce dernier bouton envoie réellement la publication. Fermez le tunnel à la fin des essais.
+
+En production, laissez `SOCIAL_PUBLIC_URL` vide et configurez les URL permanentes
+`META_REDIRECT_URI`, `INSTAGRAM_REDIRECT_URI` et `PUBLIC_API_URL` selon les réseaux utilisés.
 
 ### Évaluer la génération
 

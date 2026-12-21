@@ -85,10 +85,17 @@ async def publish(
     """Publie la version courante sur le réseau du contenu (Facebook ou Instagram)."""
     content, brief, _ = owned
     read = await content_service.read_content(db, content, brief)
+    request = payload or PublishRequest()
+    if request.version_id is not None and request.version_id != read.version.id:
+        raise HTTPException(
+            status_code=409, detail="Le texte a changé. Relisez la version courante avant l’envoi."
+        )
     try:
         return await service.publish(
             db, meta, insta, content, brief, read,
-            confirm_warnings=(payload or PublishRequest()).confirm_warnings,
+            confirm_warnings=request.confirm_warnings,
+            image_created_at=request.image_created_at,
+            confirm_outdated_image=request.confirm_outdated_image,
         )  # fmt: skip
     except service.WarningsNotConfirmedError as exc:
         raise HTTPException(
@@ -112,4 +119,8 @@ async def public_image(token: str, db: DbSession):
     data = await service.public_image(db, token)
     if data is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image introuvable.")
-    return Response(content=data, media_type="image/jpeg")
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )

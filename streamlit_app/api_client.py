@@ -18,6 +18,7 @@ TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 # Les appels qui sollicitent le modèle sont bornés à 120 s côté API (chaîne de secours
 # comprise) : on attend un peu plus.
 AI_TIMEOUT = httpx.Timeout(135.0, connect=5.0)
+SOCIAL_TIMEOUT = httpx.Timeout(120.0, connect=5.0)
 
 SESSION_KEYS = ("access_token", "refresh_token", "user")
 # Cookie qui garde la session ouverte après un rechargement de la page. Il contient le
@@ -450,7 +451,7 @@ def delete_calendar_entry(entry_id: str) -> None:
 # Réseaux sociaux : liaison et publication directe
 # --------------------------------------------------------------------------- #
 def social_status(brand_id: str) -> dict[str, Any]:
-    return _request("GET", f"/brands/{brand_id}/social")
+    return _request("GET", f"/brands/{brand_id}/social", timeout=SOCIAL_TIMEOUT)
 
 
 def social_connect_url(brand_id: str, network: str = "facebook") -> str:
@@ -460,23 +461,38 @@ def social_connect_url(brand_id: str, network: str = "facebook") -> str:
 
 
 def social_callback(code: str, state: str) -> dict[str, Any]:
-    return _request("POST", "/social/callback", json={"code": code, "state": state})
+    return _request(
+        "POST", "/social/callback", json={"code": code, "state": state}, timeout=SOCIAL_TIMEOUT
+    )
 
 
 def social_choose_page(brand_id: str, page_id: str) -> dict[str, Any]:
-    return _request("POST", f"/brands/{brand_id}/social/page", json={"page_id": page_id})
+    return _request(
+        "POST", f"/brands/{brand_id}/social/page", json={"page_id": page_id}, timeout=SOCIAL_TIMEOUT
+    )
 
 
 def social_disconnect(brand_id: str, network: str | None = None) -> None:
     params = {"network": network} if network else None
-    _request("DELETE", f"/brands/{brand_id}/social", params=params)
+    _request("DELETE", f"/brands/{brand_id}/social", params=params, timeout=SOCIAL_TIMEOUT)
 
 
-def publish_content(content_id: str, confirm_warnings: bool = False) -> dict[str, Any]:
+def publish_content(
+    content_id: str,
+    version_id: str,
+    confirm_warnings: bool,
+    image_created_at: str | None,
+    confirm_outdated_image: bool,
+) -> dict[str, Any]:
     return _request(
         "POST",
         f"/contents/{content_id}/publish",
-        json={"confirm_warnings": confirm_warnings},
+        json={
+            "version_id": version_id,
+            "confirm_warnings": confirm_warnings,
+            "image_created_at": image_created_at,
+            "confirm_outdated_image": confirm_outdated_image,
+        },
         timeout=AI_TIMEOUT,
     )
 
@@ -524,6 +540,10 @@ def create_content_image(content_id: str, background: str = "auto") -> dict[str,
 def get_content_image(content_id: str) -> bytes:
     """Octets PNG du visuel (l'API ne le sert qu'au propriétaire du contenu)."""
     return _request("GET", f"/contents/{content_id}/image", raw=True)
+
+
+def content_image_info(content_id: str) -> dict[str, Any]:
+    return _request("GET", f"/contents/{content_id}/image/info")
 
 
 def list_contents(

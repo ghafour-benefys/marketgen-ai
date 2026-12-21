@@ -442,6 +442,30 @@ def _publish_panel(content: dict[str, Any], scope: str) -> None:
             ):
                 shell.go("Réseaux")
             return
+        if platform == "instagram" and not content.get("has_image"):
+            st.info("Instagram nécessite un visuel. Créez-le avant de publier.")
+            if st.button(
+                "Créer le visuel", key=f"publishimage_{scope}_{content_id}", icon=":material/image:"
+            ):
+                st.session_state[f"panel_{content_id}"] = "image"
+                st.rerun()
+            return
+        image_info = None
+        image_confirmed = True
+        if content.get("has_image"):
+            image_info = shell.call(api.content_image_info, content_id)
+            if not image_info:
+                return
+            if image_info["outdated"]:
+                st.warning("L’image a été créée pour une version précédente du texte.")
+                preview = shell.call(api.get_content_image, content_id)
+                if not preview:
+                    return
+                st.image(preview, width=260)
+                image_confirmed = st.checkbox(
+                    "J’ai vérifié l’image et je souhaite la garder pour cette publication.",
+                    key=f"keepimage_{scope}_{version['id']}_{image_info['created_at']}",
+                )
         target = "la Page Facebook" if platform == "facebook" else "le compte Instagram"
         with_image = "avec son image" if content.get("has_image") else "sans image (texte seul)"
         ui.muted(
@@ -454,14 +478,21 @@ def _publish_panel(content: dict[str, Any], scope: str) -> None:
             confirmed = st.checkbox(
                 "J'ai relu les avertissements « À vérifier avant publication » ci-dessus et je "
                 "publie ce texte tel quel.",
-                key=f"publishconfirm_{scope}_{content_id}",
+                key=f"publishconfirm_{scope}_{version['id']}",
             )
         if st.button(
             "Publier maintenant", key=f"publishgo_{scope}_{content_id}", type="primary",
-            icon=":material/send:", disabled=not confirmed,
+            icon=":material/send:", disabled=not confirmed or not image_confirmed,
         ):  # fmt: skip
             with st.spinner("Envoi de la publication…"):
-                done = shell.call(api.publish_content, content_id, risky)
+                done = shell.call(
+                    api.publish_content,
+                    content_id,
+                    version["id"],
+                    risky,
+                    image_info["created_at"] if image_info else None,
+                    bool(image_info and image_info["outdated"] and image_confirmed),
+                )
             if done:
                 st.session_state[f"panel_{content_id}"] = None
                 shell.flash(f"Publié sur {platform_label(platform)}.")

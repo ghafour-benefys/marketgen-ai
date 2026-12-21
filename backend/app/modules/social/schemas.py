@@ -18,7 +18,20 @@ class NetworkState(BaseModel):
     reason: str | None = None
 
 
+class SocialSetup(BaseModel):
+    """Diagnostic affichable. Aucun secret ni identifiant d'application."""
+
+    local_mode: bool
+    facebook_redirect_uri: str | None
+    instagram_redirect_uri: str | None
+    public_api_url: str | None
+    facebook_missing: list[str]
+    instagram_missing: list[str]
+    warnings: list[str]
+
+
 class SocialStatus(BaseModel):
+    setup: SocialSetup
     configured: bool  # au moins une des deux connexions est renseignée dans .env
     connected: bool  # au moins un compte est relié
     # Connexion par Facebook (Page, et compte Instagram relié à la Page).
@@ -56,6 +69,10 @@ class PageChoice(BaseModel):
 
 
 class PublishRequest(BaseModel):
+    # La version que l'utilisateur a relue au moment de confirmer.
+    version_id: uuid.UUID | None = None
+    image_created_at: datetime | None = None
+    confirm_outdated_image: bool = False
     # Obligatoire quand le texte porte des avertissements « À vérifier avant publication ».
     confirm_warnings: bool = False
 

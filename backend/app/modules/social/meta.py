@@ -8,6 +8,7 @@ Instagram, sans Page). Instagram publie toujours en deux temps : création d'un 
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
@@ -85,7 +86,9 @@ class MetaClient:
             raise SocialError(
                 "Impossible de joindre Meta (Facebook / Instagram). Réessayez dans un instant."
             ) from error
-        if response.status_code >= 400 or (isinstance(payload, dict) and "error" in payload):
+        if not isinstance(payload, dict):
+            raise SocialError("Réponse de Meta illisible. Réessayez dans un instant.")
+        if response.status_code >= 400 or "error" in payload or "error_type" in payload:
             detail = payload.get("error", {}) if isinstance(payload, dict) else {}
             if not isinstance(detail, dict):
                 detail = {}
@@ -95,10 +98,15 @@ class MetaClient:
                 or (payload.get("error_message") if isinstance(payload, dict) else None)
                 or "erreur inconnue"
             )
-            logger.warning(
-                "Meta a refusé %s %s (code %s, type %s) : %s",
-                method, path, detail.get("code"), detail.get("type"), str(message)[:300],
-            )  # fmt: skip
+            # Meta peut reprendre des paramètres dans le détail d'une erreur.
+            message = str(message)
+            private = ("client_secret", "code", "access_token", "fb_exchange_token", "image_url")
+            for source in (kwargs.get("params", {}), kwargs.get("data", {})):
+                for name in private:
+                    if source.get(name):
+                        value = re.escape(str(source[name]))
+                        message = re.sub(rf"(?<!\w){value}(?!\w)", "[masqué]", message)
+            logger.warning("Meta a refusé %s %s (code %s)", method, path, detail.get("code"))
             if detail.get("code") == 190:  # jeton expiré ou révoqué
                 raise SocialError(
                     "La connexion à Facebook / Instagram a expiré ou a été retirée. "
@@ -156,13 +164,15 @@ class MetaClient:
             },
         )
         pages = []
-        for item in payload.get("data", []):
+        for item in payload.get("data") or []:
+            if not isinstance(item, dict) or not item.get("id") or not item.get("access_token"):
+                continue
             instagram = item.get("instagram_business_account") or {}
             pages.append(
                 Page(
                     id=str(item["id"]),
                     name=item.get("name", ""),
-                    access_token=item.get("access_token", ""),
+                    access_token=item["access_token"],
                     instagram_id=str(instagram["id"]) if instagram.get("id") else None,
                     instagram_username=instagram.get("username"),
                 )

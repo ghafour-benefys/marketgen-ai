@@ -26,6 +26,7 @@ from app.modules.content.schemas import ContentRead
 from app.modules.social.meta import InstagramClient, MetaClient, Page, SocialError
 from app.modules.social.models import Publication, SocialAccount
 from app.modules.social.schemas import NetworkState, PageOption, SocialStatus
+from app.modules.social.setup import social_setup
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,8 @@ INSTAGRAM_NOT_CONFIGURED = (
     "META_APP_SECRET et META_REDIRECT_URI pour passer par une Page Facebook)."
 )
 NO_PUBLIC_ADDRESS = (
-    "Instagram télécharge l'image depuis Internet : la publication exige une adresse "
-    "publique (PUBLIC_API_URL), donc un serveur en ligne."
+    "Instagram doit pouvoir télécharger le visuel. Configurez SOCIAL_PUBLIC_URL "
+    "pour le relais local ou PUBLIC_API_URL pour une API publique en HTTPS."
 )
 
 
@@ -60,12 +61,13 @@ class WarningsNotConfirmedError(Exception):
 @lru_cache
 def _cached_client() -> MetaClient | None:
     settings = get_settings()
-    if not (settings.meta_app_id and settings.meta_app_secret and settings.meta_redirect_uri):
+    setup = social_setup(settings)
+    if setup.facebook_missing:
         return None
     return MetaClient(
-        app_id=settings.meta_app_id,
-        app_secret=settings.meta_app_secret,
-        redirect_uri=settings.meta_redirect_uri,
+        app_id=settings.meta_app_id.strip(),
+        app_secret=settings.meta_app_secret.strip(),
+        redirect_uri=setup.facebook_redirect_uri,
         version=settings.meta_graph_version,
         config_id=settings.meta_login_config_id,
     )
@@ -81,16 +83,13 @@ Meta = Annotated[MetaClient | None, Depends(get_meta_client)]
 @lru_cache
 def _cached_instagram() -> InstagramClient | None:
     settings = get_settings()
-    if not (
-        settings.instagram_app_id
-        and settings.instagram_app_secret
-        and settings.instagram_redirect_uri
-    ):
+    setup = social_setup(settings)
+    if setup.instagram_missing:
         return None
     return InstagramClient(
-        app_id=settings.instagram_app_id,
-        app_secret=settings.instagram_app_secret,
-        redirect_uri=settings.instagram_redirect_uri,
+        app_id=settings.instagram_app_id.strip(),
+        app_secret=settings.instagram_app_secret.strip(),
+        redirect_uri=setup.instagram_redirect_uri,
         version=settings.meta_graph_version,
     )
 
@@ -163,13 +162,21 @@ def connect_url(
     return _require(meta).login_url(_sign({**claims, "purpose": "social-connect"}, STATE_MINUTES))
 
 
-def image_link(content_id: uuid.UUID) -> str | None:
-    """Adresse publique et temporaire de l'image, pour qu'Instagram la télécharge."""
+def image_link(image: ContentImage) -> str:
+    """Un lien signé ne doit jamais donner accès à un autre visuel de ce contenu."""
     settings = get_settings()
-    if not settings.public_api_url:
-        return None
-    token = _sign({"purpose": "social-image", "content": str(content_id)}, IMAGE_LINK_MINUTES)
-    base = settings.public_api_url.rstrip("/")
+    base = social_setup(settings).public_api_url
+    if not base:
+        raise SocialError(NO_PUBLIC_ADDRESS, status_code=409)
+    token = _sign(
+        {
+            "purpose": "social-image",
+            "content": str(image.content_id),
+            "version": str(image.version_id),
+            "created": image.created_at.isoformat(),
+        },
+        IMAGE_LINK_MINUTES,
+    )
     return f"{base}{settings.api_prefix}/public/images/{token}.jpg"
 
 
@@ -177,7 +184,11 @@ async def public_image(db: AsyncSession, token: str) -> bytes | None:
     """Image en JPEG : c'est le seul format d'image qu'Instagram accepte."""
     claims = _verify(token, "social-image")
     image = await content_images.get_image(db, uuid.UUID(claims["content"]))
-    if image is None:
+    if (
+        image is None
+        or claims.get("version") != str(image.version_id)
+        or claims.get("created") != image.created_at.isoformat()
+    ):
         return None
     output = io.BytesIO()
     Image.open(io.BytesIO(image.data)).convert("RGB").save(output, "JPEG", quality=92)
@@ -196,6 +207,10 @@ def _off(reason: str, account: str | None = None) -> NetworkState:
     return NetworkState(available=False, account=account, reason=reason)
 
 
+def _expired(expires_at: datetime | None) -> bool:
+    return expires_at is not None and expires_at <= datetime.now(UTC)
+
+
 def _status(
     meta: MetaClient | None,
     insta: InstagramClient | None,
@@ -204,14 +219,19 @@ def _status(
 ) -> SocialStatus:
     by_facebook = bool(meta and account and account.user_token)
     by_instagram = bool(insta and account and account.ig_token)
+    setup = social_setup(get_settings())
     nothing = "Aucun compte relié pour cette marque."
 
     if meta is None:
         facebook = _off(NOT_CONFIGURED)
     elif not by_facebook:
         facebook = _off(nothing)
+    elif _expired(account.token_expires_at):
+        facebook = _off("Autorisation expirée. Reconnectez Facebook.", account.page_name)
     elif not account.page_id:
         facebook = _off("Choisissez la Page à utiliser.")
+    elif not account.page_token:
+        facebook = _off("Accès à la Page indisponible. Reconnectez Facebook.", account.page_name)
     else:
         facebook = NetworkState(available=True, account=account.page_name)
 
@@ -222,10 +242,14 @@ def _status(
     elif by_facebook and account.page_id and account.instagram_id:
         username = account.instagram_username or "compte Instagram"
     if username:
-        if get_settings().public_api_url:
-            instagram = NetworkState(available=True, account=username)
-        else:
+        if by_instagram and _expired(account.ig_token_expires_at):
+            instagram = _off("Autorisation expirée. Reconnectez Instagram.", username)
+        elif not by_instagram and not facebook.available:
+            instagram = _off("Reconnectez la Page Facebook associée à Instagram.", username)
+        elif not setup.public_api_url:
             instagram = _off(NO_PUBLIC_ADDRESS, username)
+        else:
+            instagram = NetworkState(available=True, account=username)
     elif meta is None and insta is None:
         instagram = _off(INSTAGRAM_NOT_CONFIGURED)
     elif by_facebook and not account.page_id:
@@ -236,6 +260,7 @@ def _status(
         instagram = _off(nothing)
 
     return SocialStatus(
+        setup=setup,
         configured=meta is not None or insta is not None,
         connected=by_facebook or by_instagram,
         facebook_configured=meta is not None,
@@ -284,8 +309,24 @@ async def read_status(
 ) -> SocialStatus:
     account = await get_account(db, brand_id)
     pages = None
-    if meta is not None and account is not None and account.user_token and not account.page_id:
-        pages = await meta.pages(decrypt(account.user_token))
+    if (
+        meta is not None
+        and account is not None
+        and account.user_token
+        and not account.page_id
+        and not _expired(account.token_expires_at)
+    ):
+        try:
+            pages = await meta.pages(decrypt(account.user_token))
+        except SocialError:
+            # Une panne Facebook ne doit pas empêcher la gestion du compte Instagram direct.
+            state = _status(meta, insta, account)
+            state.facebook = _off("Pages indisponibles. Actualisez ou reconnectez Facebook.")
+            return state
+        if not pages:
+            state = _status(meta, insta, account)
+            state.facebook = _off("Aucune Page autorisée. Reconnectez Facebook.")
+            return state
     return _status(meta, insta, account, pages)
 
 
@@ -431,6 +472,8 @@ async def publish(
     read: ContentRead,
     *,
     confirm_warnings: bool,
+    image_created_at: datetime | None = None,
+    confirm_outdated_image: bool = False,
 ) -> Publication:
     platform = content.platform
     if platform not in PUBLISHABLE:
@@ -454,6 +497,13 @@ async def publish(
         raise SocialError(
             "Instagram exige une image : créez d'abord l'image de ce contenu.", status_code=409
         )
+    if image_created_at is not None and (image is None or image.created_at != image_created_at):
+        raise SocialError("Le visuel a changé. Vérifiez-le avant de publier.", status_code=409)
+    if image is not None and image.version_id != read.version.id and not confirm_outdated_image:
+        raise SocialError(
+            "Ce visuel correspond à une ancienne version. Refaites-le ou confirmez son usage.",
+            status_code=409,
+        )
     text = caption(read)
     publication = Publication(
         content_id=content.id, version_id=read.version.id, platform=platform, status="failed"
@@ -466,10 +516,10 @@ async def publish(
             )  # fmt: skip
         elif status.instagram_connected:
             token = await _instagram_token(db, insta, account)
-            done = await insta.publish(account.ig_user_id, token, text, image_link(content.id))
+            done = await insta.publish(account.ig_user_id, token, text, image_link(image))
         else:
             done = await meta.publish_instagram(
-                account.instagram_id, decrypt(account.page_token), text, image_link(content.id)
+                account.instagram_id, decrypt(account.page_token), text, image_link(image)
             )
     except SocialError as error:
         publication.error = error.message
