@@ -13,6 +13,8 @@ Projet du module « Développement des Applications Intelligentes », année uni
 
 ![Studio : trois variantes avec leur score de qualité](docs/images/screens/06-studio-resultats.png)
 
+Documents : [rapport final](docs/rapport_final.pdf) · [guide technique](docs/guide-technique.md) · [audit du code](AUDIT.md) · [contrôle de cohérence](CHECKLIST.md)
+
 Démonstration du scénario brief → variantes → score → optimisation :
 
 ![Démonstration](docs/images/demo.gif)
@@ -164,13 +166,15 @@ marketgen-ai/
 │   ├── ui/                thème, composants, carte de contenu
 │   └── api_client.py
 ├── docs/
-│   ├── rapport_final.pdf
+│   ├── rapport_final.pdf  rapport final (version Word à côté)
+│   ├── rapport/           sources Markdown du rapport et script d'assemblage
 │   ├── images/            diagrammes, captures, sources PlantUML
 │   ├── guide-technique.md
 │   └── archives/          documents intermédiaires datés
 ├── ops/backup/            sauvegarde de PostgreSQL
 ├── docker-compose.yml
 ├── AUDIT.md               état réel de chaque module
+├── CHECKLIST.md           cohérence entre dépôt, rapport et présentation
 └── .env.example
 ```
 
