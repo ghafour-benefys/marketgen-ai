@@ -1,0 +1,31 @@
+@startuml sequence-analyse-optimisation
+!include _style.iuml
+hide footbox
+actor Utilisateur as U
+participant "Streamlit\n(Studio, Bibliothèque)" as S
+participant "API FastAPI\n(module content)" as A
+participant "Passerelle IA" as G
+participant "Modèle de\nlangage" as L
+database "PostgreSQL" as D
+== Analyse (M5) ==
+U -> S : demande l'analyse complète
+S -> A : POST /versions/{id}/analyze
+A -> A : score par règles\n(6 critères)
+A -> G : gabarit analyze.v1
+G -> L : prompt du juge
+L --> G : notes de 0 à 4 par critère\n+ justification
+G --> A : jugement validé (Pydantic)
+A -> A : score = 0,4 × règles + 0,6 × note / 4
+A -> D : quality_scores, recommendations
+A --> S : score sur 100 et conseils
+== Optimisation (M6) ==
+U -> S : coche les conseils à appliquer
+S -> A : POST /versions/{id}/optimize
+A -> G : gabarit optimize.v1\n+ conseils sélectionnés
+G -> L : prompt de réécriture ciblée
+L --> G : texte révisé (JSON)
+G --> A : variante validée
+A -> D : nouvelle version (source « optimized »),\nconseils marqués appliqués
+A --> S : contenu avec sa nouvelle version
+S --> U : comparaison des scores avant et après
+@enduml

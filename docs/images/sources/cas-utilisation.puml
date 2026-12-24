@@ -1,0 +1,36 @@
+@startuml cas-utilisation
+!include _style.iuml
+!pragma layout smetana
+left to right direction
+actor "Responsable\nmarketing" as u
+actor "Modèle de\nlangage" as llm
+rectangle "MarketGen AI" #FFFFFF {
+  usecase "Créer un compte\net se connecter" as uc0
+  usecase "Décrire la marque,\nles audiences, les produits" as uc1
+  usecase "Obtenir le Brand Brief" as uc2
+  usecase "Rédiger un brief" as uc3
+  usecase "Générer 3 variantes\npar plateforme" as uc4
+  usecase "Proposer mots-clés\net hashtags" as uc5
+  usecase "Évaluer la qualité\n(score sur 100)" as uc6
+  usecase "Optimiser le texte\nselon les conseils" as uc7
+  usecase "Créer le visuel du post" as uc8
+  usecase "Planifier dans\nle calendrier" as uc9
+  usecase "Consulter l'historique\net exporter (PDF, TXT)" as uc10
+}
+u --> uc0
+u --> uc1
+u --> uc2
+u --> uc3
+u --> uc4
+u --> uc5
+u --> uc6
+u --> uc7
+u --> uc8
+u --> uc9
+u --> uc10
+uc2 --> llm
+uc4 --> llm
+uc5 --> llm
+uc6 --> llm
+uc7 --> llm
+@enduml

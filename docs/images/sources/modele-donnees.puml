@@ -1,0 +1,108 @@
+@startuml modele-donnees
+!include _style.iuml
+!pragma layout smetana
+hide circle
+hide methods
+entity users {
+  * id : uuid
+  --
+  email
+  password_hash
+  email_verified
+}
+entity brands {
+  * id : uuid
+  --
+  owner_id : FK
+  name, sector, tone
+  languages, objectives
+  brand_guidelines
+  brand_brief
+}
+entity audiences {
+  * id : uuid
+  --
+  brand_id : FK
+  label, age_min, age_max
+  interests, needs
+}
+entity products {
+  * id : uuid
+  --
+  brand_id : FK
+  name, benefits, price
+  ingredients, sales_points
+}
+entity briefs {
+  * id : uuid
+  --
+  brand_id : FK
+  product_id, audience_id
+  objective, platforms
+  language, content_type
+  tone, topic
+}
+entity contents {
+  * id : uuid
+  --
+  brief_id : FK
+  platform, variant_type
+  current_version_id
+}
+entity content_versions {
+  * id : uuid
+  --
+  content_id : FK
+  version_no, source
+  hook, body, cta
+  hashtags, keywords
+  llm_call_id
+}
+entity quality_scores {
+  * id : uuid
+  --
+  version_id : FK
+  total, criteria
+  rubric_version
+}
+entity recommendations {
+  * id : uuid
+  --
+  version_id : FK
+  category, message
+  severity, applied
+}
+entity content_images {
+  * id : uuid
+  --
+  content_id, version_id
+  width, height
+  provider, data
+}
+entity calendar_entries {
+  * id : uuid
+  --
+  content_id : FK
+  scheduled_at, status
+  published_at
+}
+entity llm_calls {
+  * id : uuid
+  --
+  user_id : FK
+  task, provider, model
+  tokens, latency_ms, cost
+}
+users ||--o{ brands
+brands ||--o{ audiences
+brands ||--o{ products
+brands ||--o{ briefs
+briefs ||--o{ contents
+contents ||--o{ content_versions
+content_versions ||--o| quality_scores
+content_versions ||--o{ recommendations
+contents ||--o{ content_images
+contents ||--o{ calendar_entries
+users ||--o{ llm_calls
+llm_calls ||--o{ content_versions
+@enduml

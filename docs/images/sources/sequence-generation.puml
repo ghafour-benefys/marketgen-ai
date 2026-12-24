@@ -1,0 +1,33 @@
+@startuml sequence-generation
+!include _style.iuml
+hide footbox
+actor Utilisateur as U
+participant "Streamlit\n(Studio)" as S
+participant "API FastAPI\n(module content)" as A
+participant "Passerelle IA" as G
+participant "Modèle de\nlangage" as L
+database "PostgreSQL" as D
+U -> S : remplit le brief\n(objectif, plateformes, langue)
+S -> A : POST /brands/{id}/briefs
+A -> D : enregistre le brief
+S -> A : POST /briefs/{id}/generate
+A -> D : vérifie le quota quotidien
+loop pour chaque plateforme
+  A -> G : gabarit generate_post.v1\n+ règles de la plateforme
+  G -> L : prompt (chaîne Groq, Gemini, OpenRouter)
+  L --> G : réponse JSON
+  G -> G : validation Pydantic\n(1 réparation au plus)
+  G -> D : journalise l'appel (llm_calls)
+  G --> A : 3 variantes validées
+  A -> A : contrôle des faits\ncontre la fiche produit
+  opt texte trop long
+    A -> G : gabarit shorten_post.v1
+    G -> L : prompt de raccourcissement
+    L --> G : texte raccourci
+  end
+  A -> A : score par règles (M5)
+  A -> D : contenus, versions, scores
+end
+A --> S : contenus avec alertes et scores
+S --> U : 3 variantes par plateforme
+@enduml

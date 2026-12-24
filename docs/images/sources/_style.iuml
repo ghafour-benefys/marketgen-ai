@@ -1,0 +1,64 @@
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 13
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #4B5563
+skinparam ArrowFontColor #374151
+skinparam ArrowFontSize 11
+skinparam roundCorner 12
+skinparam rectangle {
+  BorderColor #6366F1
+  BackgroundColor #EEF2FF
+  FontColor #1E1B4B
+}
+skinparam component {
+  BorderColor #6366F1
+  BackgroundColor #EEF2FF
+  FontColor #1E1B4B
+}
+skinparam database {
+  BorderColor #8B5CF6
+  BackgroundColor #F5F3FF
+}
+skinparam cloud {
+  BorderColor #EC4899
+  BackgroundColor #FDF2F8
+}
+skinparam actor {
+  BorderColor #6366F1
+  BackgroundColor #EEF2FF
+}
+skinparam usecase {
+  BorderColor #6366F1
+  BackgroundColor #EEF2FF
+  FontColor #1E1B4B
+}
+skinparam class {
+  BorderColor #6366F1
+  BackgroundColor #FFFFFF
+  HeaderBackgroundColor #EEF2FF
+  FontColor #1E1B4B
+  AttributeFontSize 11
+}
+skinparam sequence {
+  ParticipantBorderColor #6366F1
+  ParticipantBackgroundColor #EEF2FF
+  ActorBorderColor #6366F1
+  ActorBackgroundColor #EEF2FF
+  LifeLineBorderColor #A5B4FC
+  GroupBorderColor #8B5CF6
+  GroupBackgroundColor #F5F3FF
+  DividerBackgroundColor #FDF2F8
+  DividerBorderColor #EC4899
+}
+skinparam activity {
+  BorderColor #6366F1
+  BackgroundColor #EEF2FF
+  DiamondBorderColor #EC4899
+  DiamondBackgroundColor #FDF2F8
+}
+skinparam note {
+  BorderColor #EC4899
+  BackgroundColor #FDF2F8
+}

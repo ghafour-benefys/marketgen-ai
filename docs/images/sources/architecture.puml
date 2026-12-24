@@ -1,0 +1,20 @@
+@startuml architecture
+!include _style.iuml
+!pragma layout smetana
+left to right direction
+actor "Utilisateur" as user
+rectangle "Docker Compose (3 services)" as compose #FFFFFF {
+  component "**Streamlit**\ninterface, 9 pages\naucune règle métier" as ui
+  component "**FastAPI**\nAPI REST /api/v1, 54 routes\nmodules : auth, brands, content,\ncalendar, social\n+ passerelle IA" as api
+  database "**PostgreSQL 16**\n20 tables\n14 migrations Alembic" as db
+}
+cloud "**Modèles de langage**\nGroq, Gemini, OpenRouter" as llm
+cloud "**Cloudflare Workers AI**\nfond d'image (facultatif)" as cf
+cloud "**Meta**\nFacebook, Instagram" as meta
+user --> ui : navigateur\nHTTP 8501
+ui --> api : HTTP + jeton JWT\nréseau interne
+api --> db : SQLAlchemy\nasynchrone
+api --> llm : HTTPS\nchaîne de secours
+api --> cf : HTTPS
+api --> meta : OAuth, Graph API
+@enduml

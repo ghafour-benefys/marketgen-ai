@@ -1,0 +1,36 @@
+@startuml pipeline-ia
+!include _style.iuml
+start
+:Brief
+(objectif, plateforme, langue, produit, audience);
+:Contexte : profil de marque, Brand Brief,
+fiche produit, règles de la plateforme;
+:Gabarit Jinja2 versionné
+(generate_post.v1.j2);
+:Appel au modèle
+(Groq, puis Gemini, puis OpenRouter);
+if (JSON conforme au schéma Pydantic ?) then (oui)
+else (non)
+  :1 appel de réparation;
+  if (JSON conforme ?) then (oui)
+  else (non)
+    :Erreur claire pour l'utilisateur;
+    stop
+  endif
+endif
+:Contrôle des faits
+contre la fiche produit;
+note right
+  Faits absents de la fiche :
+  signalés, jamais bloqués
+end note
+if (Longueur dans la limite de la plateforme ?) then (oui)
+else (non)
+  :Raccourcissement
+  (shorten_post.v1.j2);
+endif
+:Score par règles (6 critères, sur 100);
+:3 variantes enregistrées
+(émotionnelle, informative, promotionnelle);
+stop
+@enduml
