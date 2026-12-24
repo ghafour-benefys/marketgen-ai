@@ -1,9 +1,29 @@
+# Secrets et configuration locale
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
+
+# Python
 __pycache__/
 *.pyc
+.venv/
+venv/
 .pytest_cache/
 .ruff_cache/
-.venv/
+.coverage
+htmlcov/
+
+# Bases locales et sauvegardes
+*.db
+*.sqlite3
 backups/
+
+# Outils et systèmes
+node_modules/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+# Fichiers de verrouillage de Word et PowerPoint
+~$*
